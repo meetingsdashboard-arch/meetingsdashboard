@@ -1,0 +1,2 @@
+Optional: put the official scrcpy-win64 ZIP here before running Setup.
+Otherwise use Settings > Scrcpy > Install from ZIP / Download official Scrcpy.
