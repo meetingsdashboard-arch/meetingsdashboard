@@ -1,0 +1,16 @@
+name: Build Setup EXE
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: choco install innosetup -y
+      - run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" Build_Setup_EXE.iss'
+      - run: gh release upload "${{ github.event.release.tag_name }}" (Get-Item Meeting_Dashboard_*_Setup.exe).FullName --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
