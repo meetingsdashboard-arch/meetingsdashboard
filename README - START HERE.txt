@@ -1,4 +1,4 @@
-﻿Meeting Dashboard v1.0 Beta 12  (BETA - test before using in a meeting)
+﻿Meeting Dashboard v1.0 Beta 13  (BETA - test before using in a meeting)
 =====================================================================
 
 INSTALL / UPGRADE
@@ -6,6 +6,11 @@ INSTALL / UPGRADE
      You can run it directly from inside the ZIP, or after Extract All.
   Upgrading from Stage Tablet Dashboard keeps your settings, Quick Messages, logs and backups.
   The old "Stage Tablet Dashboard" shortcuts are replaced by "Meeting Dashboard".
+
+NEW IN BETA 13
+  - Fixed: upgrade failed with "file is being used by another process".
+    Files are now updated in place; a failed upgrade no longer deletes the old version or MP3 files.
+  - No PowerShell window stays open behind Setup.
 
 NEW IN BETA 12
   - Sing Out Joyfully-Meetings: Play All plays in random order non-stop; Shuffle removed.

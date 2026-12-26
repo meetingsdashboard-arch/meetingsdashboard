@@ -36,6 +36,23 @@ function Assert-StageFiles([string]$Source, [string]$Destination) {
         if ($expected -ne $actual) { throw ('Upgrade verification failed: ' + $name) }
     }
 }
+# Copies every file of a folder over another one. The destination folder itself is never moved or
+# deleted: Windows keeps it locked while any process (for example the updater) is running "inside" it.
+function Copy-StageTree([string]$Source, [string]$Destination, [string[]]$SkipExtensions = @()) {
+    $root = (Get-Item -LiteralPath $Source -ErrorAction Stop).FullName.TrimEnd('\')
+    foreach ($file in @(Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction Stop)) {
+        if ($SkipExtensions -contains $file.Extension.ToLowerInvariant()) { continue }
+        $target = Join-Path $Destination $file.FullName.Substring($root.Length + 1)
+        New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) -ErrorAction Stop | Out-Null
+        for ($try = 1; ; $try++) {
+            try { [IO.File]::Copy($file.FullName, $target, $true); break }
+            catch {
+                if ($try -ge 6) { throw ('Cannot write ' + $target + ' - ' + $_.Exception.Message) }
+                Start-Sleep -Milliseconds 700
+            }
+        }
+    }
+}
 function Install-StageCore([string]$Scope) {
     $t = (Get-StageTargets)[$Scope]
     Stop-StageForUpgrade $Scope
@@ -48,23 +65,21 @@ function Install-StageCore([string]$Scope) {
         New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
         Copy-Item -Path (Join-Path $PkgApp '*') -Destination $stage -Recurse -Force -ErrorAction Stop
         Assert-StageFiles $PkgApp $stage
-        # Preserve user-supplied MP3 files across upgrades. Music files are not bundled in the installer.
-        $oldMusic = Join-Path $t.Dir 'Music'
-        $newMusic = Join-Path $stage 'Music'
-        if (Test-Path -LiteralPath $oldMusic) {
-            New-Item -ItemType Directory -Force -Path $newMusic | Out-Null
-            Copy-Item -Path (Join-Path $oldMusic '*.mp3') -Destination $newMusic -Force -ErrorAction SilentlyContinue
-        }
-        if ($hadOld) { Move-Item -LiteralPath $t.Dir -Destination $backup -ErrorAction Stop }
-        Move-Item -LiteralPath $stage -Destination $t.Dir -ErrorAction Stop
+        # Upgrade in place. MP3 files in the Music folder are never touched.
+        if ($hadOld) { Copy-StageTree $t.Dir $backup @('.mp3') }
+        Copy-StageTree $stage $t.Dir
         Assert-StageFiles $PkgApp $t.Dir
         [IO.File]::WriteAllText((Join-Path $t.Dir 'version.txt'), $Version, [Text.Encoding]::ASCII)
-        if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }
     } catch {
-        if (Test-Path -LiteralPath $t.Dir) { Remove-Item -LiteralPath $t.Dir -Recurse -Force -ErrorAction SilentlyContinue }
-        if (Test-Path -LiteralPath $backup) { Move-Item -LiteralPath $backup -Destination $t.Dir -ErrorAction SilentlyContinue }
-        throw
-    } finally { if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue } }
+        $reason = $_.Exception.Message
+        # put the previous files back; nothing that existed before is deleted
+        if ($hadOld -and (Test-Path -LiteralPath $backup)) { try { Copy-StageTree $backup $t.Dir } catch { $reason += "`r`nPrevious version kept in: " + $backup; $backup = $null } }
+        elseif (-not $hadOld -and (Test-Path -LiteralPath $t.Dir)) { Remove-Item -LiteralPath $t.Dir -Recurse -Force -ErrorAction SilentlyContinue }
+        throw $reason
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }
     $launcher = Join-Path $t.Dir 'Launch Meeting Dashboard.vbs'
     $icon = Join-Path $t.Dir 'StageTablet.ico'
     foreach ($link in $t.Links) {

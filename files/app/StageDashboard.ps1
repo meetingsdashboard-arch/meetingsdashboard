@@ -2146,7 +2146,7 @@ function Check-MeetingVersion($btn) {
                 Move-Item -LiteralPath $partial -Destination $dest -Force
                 Write-Log 'VERSION' 'DOWNLOAD-VERIFIED' ($dest+'; SHA256='+$actual)
                 if ([Windows.Forms.MessageBox]::Show(("Verified download (SHA-256).`r`n`r`n"+$dest+"`r`n`r`nInstall now?"),'Meeting Dashboard - Ready to Install',4,64) -eq 'Yes') {
-                    Start-Process -FilePath $dest -ErrorAction Stop
+                    Start-Process -FilePath $dest -WorkingDirectory $destDir -ErrorAction Stop
                     $script:Exiting = $true; $script:Form.Close()
                 }
                 return
