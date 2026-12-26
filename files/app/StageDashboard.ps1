@@ -1,0 +1,2360 @@
+﻿# Meeting Dashboard - main application (Windows PowerShell 5.1, WinForms)
+$ErrorActionPreference = 'Continue'
+. (Join-Path $PSScriptRoot 'StageCommon.ps1')
+
+try {
+    $script:UiScale = Initialize-StageUI -SourcePath (Join-Path $PSScriptRoot 'StageUI.cs') -AppId 'StageTablet.Dashboard'
+} catch {
+    Add-Type -AssemblyName System.Windows.Forms
+    Show-StageError 'Meeting Dashboard' ('The user interface could not be loaded.' + "`r`n`r`n" + $_.Exception.Message)
+    exit 1
+}
+
+# ---------------------------------------------------------------- scope, single instance
+$pd = [Environment]::GetFolderPath('CommonApplicationData')
+$script:Scope = 'Current'
+if ($PSScriptRoot.StartsWith($pd, [StringComparison]::OrdinalIgnoreCase)) { $script:Scope = 'All' }
+$created = $false
+$script:Mutex = [Threading.Mutex]::new($true, ('Local\StageTabletDashboard_' + $script:Scope), [ref]$created)
+if (-not $created) {
+    [Windows.Forms.MessageBox]::Show('Meeting Dashboard is already running.', 'Meeting Dashboard', 0, 64) | Out-Null
+    exit 0
+}
+$script:DataDir = Join-Path $env:LOCALAPPDATA ('StageTabletDashboard\' + $script:Scope)
+$script:SettingsFile = Join-Path $script:DataDir 'settings.json'
+$script:IconPath = Join-Path $PSScriptRoot 'StageTablet.ico'
+$script:Tools = Join-Path $PSScriptRoot 'tools'
+New-Item -ItemType Directory -Force -Path $script:DataDir | Out-Null
+
+# ---------------------------------------------------------------- settings
+$script:Defaults = [ordered]@{
+    Host = 'redmi-pad-2-pro.home'; Port = 8080; Timeout = 4000; RefreshSeconds = 3
+    ShowPath = '/speakermessage'; HidePath = '/hide'
+    StartPath = '/startstopwatch'; StopPath = '/stopstopwatch'; ResetPath = '/resetstopwatch'; StopwatchStatusPath = '/stopwatchstatus'
+    ScreenOnPath = '/screenon'; ScreenOffPath = '/screenoff'; ScreenStatusPath = '/screenstatus'
+    TZJoinPath = '/zoomconnect'; TZLeavePath = '/zoomleave'; TZMutePath = '/zoommute'; TZUnmutePath = '/zoomunmute'; TZAudioOffPath = '/zoomaudiooff'
+    TabletZoomEnabled = $false; ZoomLink = ''
+    PcZoomEnabled = $true; PcZoomLink = ''; PcZoomGlobalKeys = $false
+    PZStartVisible = $true; PZLeaveVisible = $false; PZEndVisible = $false; PZMuteAllVisible = $false; PZHandsVisible = $false; PZCameraVisible = $false; PZAudioVisible = $false; PZRightVisible = $true; PZLeftVisible = $true; TZConnectVisible = $true; TZDisconnectVisible = $true; TZMuteVisible = $true; TZUnmuteVisible = $true; TZAudioOffVisible = $false
+    HkAudio = '%a'; HkCamera = '%v'; HkMuteAll = '%m'; HkLeave = '%q'
+    Presets = @('Απάντηση Zoom', 'Αλλαγή ομιλητή ...', 'Τελική προσευχή ...'); DefaultSeconds = 10
+    ScrcpyDir = 'C:\ADB'; AdbAddress = 'redmi-pad-2-pro.home'; ScrcpyUseMainAddress = $true; PairPort = ''; ConnectPort = '39815'
+    CustomLabel = 'Custom Action'; CustomPath = ''; UpdateSource = ''; AdminHash = ''
+    Logging = $true; LogDir = ''
+    SWClockVisible = $true; SWStartVisible = $true; SWPauseVisible = $true; SWResetVisible = $true
+    MSGSendVisible = $true; MSGHideVisible = $true; MSGQ1Visible = $true; MSGQ2Visible = $true; MSGQ3Visible = $true; MSGScheduledVisible = $true; MSGEditVisible = $true
+    TCOnVisible = $true; TCOffVisible = $true; TCShowVisible = $true; TCCheckVisible = $true
+    MPPlayVisible = $true; MPPauseVisible = $true; MPStopVisible = $true
+    TitleStopwatch = 'Stopwatch'; TitleMessages = 'Messages'; TitleTablet = 'Tablet Control'; TitleTabletZoom = 'Tablet Zoom Control'; TitlePcZoom = 'PC Zoom Control'; TitleMedia = 'Sing Out Joyfully—Meetings'; TitleCustom = 'Custom Actions'
+    SWStartName = 'Start'; SWPauseName = 'Pause'; SWResetName = 'Reset'
+    MSGSendName = 'Send Message'; MSGHideName = 'Hide Message'; MSGScheduledName = 'Scheduled'; MSGEditName = 'Edit'
+    TCOnName = 'Screen ON'; TCOffName = 'Screen OFF'; TCShowName = 'Tablet Screen'; TCCheckName = 'Check Screen'
+    TZConnectName = 'Connect'; TZDisconnectName = 'Disconnect'; TZMuteName = 'Mute'; TZUnmuteName = 'Unmute'; TZAudioOffName = 'Audio Off'
+    PZStartName = 'Join Meeting'; PZRightName = 'Zoom to Right'; PZLeftName = 'Zoom to Left'; PZLeaveName = 'Leave'; PZEndName = 'End for All'; PZMuteAllName = 'Mute All'; PZHandsName = 'Lower Hands'; PZCameraName = 'Camera'; PZAudioName = 'Audio'
+    MPPlayName = 'Play All'; MPPauseName = 'Pause/Resume'; MPStopName = 'Stop'
+    AutoStopEnabled = $false; MidweekDay = 'Monday - Friday'; MidweekTime = ''; WeekendDay = 'Saturday - Sunday'; WeekendTime = ''
+    BackupBeforeSave = $true; BackupBeforeUpgrade = $true; BackupBeforeUninstall = $true
+    ShowStopwatch = $true; ShowMessages = $true; ShowTablet = $true; ShowMedia = $true; MusicDir = ''; ShowCustom = $true
+    CA1Enabled = $true; CA1Label = '2nd Zoom Window to Right Screen'; CA1Type = 'Keys'; CA1Target = 'WIN+SHIFT+RIGHT'; CA1Args = 'Zoom'; CA1Dir = ''
+    CA2Enabled = $true; CA2Label = '2nd Zoom Window to Left Screen'; CA2Type = 'Keys'; CA2Target = 'WIN+SHIFT+LEFT'; CA2Args = 'Zoom'; CA2Dir = ''
+    CA3Enabled = $false; CA3Label = 'Custom Action 1'; CA3Type = 'Application'; CA3Target = ''; CA3Args = ''; CA3Dir = ''
+    CA4Enabled = $false; CA4Label = 'Custom Action 2'; CA4Type = 'Application'; CA4Target = ''; CA4Args = ''; CA4Dir = ''
+    CA5Enabled = $false; CA5Label = 'Custom Action 3'; CA5Type = 'Application'; CA5Target = ''; CA5Args = ''; CA5Dir = ''
+}
+function Import-AppSettings {
+    $script:Cfg = [ordered]@{}
+    foreach ($k in $script:Defaults.Keys) { $script:Cfg[$k] = $script:Defaults[$k] }
+    $script:Cfg.LogDir = Join-Path $script:DataDir 'Logs'
+    if (Test-Path -LiteralPath $script:SettingsFile) {
+        try {
+            $loaded = [IO.File]::ReadAllText($script:SettingsFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            foreach ($prop in $loaded.PSObject.Properties) { if ($script:Cfg.Contains($prop.Name) -and $null -ne $prop.Value) { $script:Cfg[$prop.Name] = $prop.Value } }
+            if ($loaded.ScrcpyPath -and -not $loaded.ScrcpyDir) { $script:Cfg.ScrcpyDir = Split-Path ([string]$loaded.ScrcpyPath) -Parent }
+        } catch {}
+    }
+    $script:Cfg.CA1Enabled = $true; $script:Cfg.CA2Enabled = $true
+    foreach ($n in 3..5) { if ($script:Cfg['CA' + $n + 'Label'] -eq ('Custom Action ' + $n)) { $script:Cfg['CA' + $n + 'Label'] = 'Custom Action ' + ($n - 2) } }
+    $pre = @($script:Cfg.Presets)
+    while ($pre.Count -lt 3) { $pre += '' }
+    $script:Cfg.Presets = @([string]$pre[0], [string]$pre[1], [string]$pre[2])
+    $oldPresets = @('2 minutes remaining','Please wrap up your talk','Please pause for a moment')
+    for ($i=0; $i -lt 3; $i++) { if ($script:Cfg.Presets[$i] -eq $oldPresets[$i]) { $script:Cfg.Presets[$i] = $script:Defaults.Presets[$i] } }
+    if ($script:Cfg.CustomPath -and -not $script:Cfg.CA3Target) { $script:Cfg.CA3Enabled = $true; $script:Cfg.CA3Label = $(if ($script:Cfg.CustomLabel) { [string]$script:Cfg.CustomLabel } else { 'Custom Action 1' }); $script:Cfg.CA3Type = 'Application'; $script:Cfg.CA3Target = [string]$script:Cfg.CustomPath; $script:Cfg.CustomPath = '' }
+}
+Import-AppSettings
+$script:ConfigGeneration = 0
+$script:LastSuccess = [DateTime]::MinValue
+$script:StartedAt = Get-Date
+
+function Save-Settings([switch]$Backup) {
+    if ($Backup -and $script:Cfg.BackupBeforeSave) {
+        try { $bf = New-StageSettingsBackup $script:DataDir 'BeforeSave' $script:Scope; if ($bf) { Write-Log 'BACKUP' 'BEFORE-SAVE' (Split-Path $bf -Leaf) } }
+        catch { Write-Log 'BACKUP' 'ERROR' $_.Exception.Message; Set-Status ('Backup before save failed: ' + $_.Exception.Message) 'warn' }
+    }
+    try {
+        New-Item -ItemType Directory -Force -Path $script:DataDir | Out-Null
+        $json = $script:Cfg | ConvertTo-Json -Depth 5
+        [IO.File]::WriteAllText($script:SettingsFile, $json, (New-Object Text.UTF8Encoding($true)))
+    } catch { Set-Status ('Settings not saved: ' + $_.Exception.Message) 'error' }
+}
+
+function Write-Log([string]$Action, [string]$Result, [string]$Details) {
+    if (-not $script:Cfg.Logging) { return }
+    try {
+        $dir = [Environment]::ExpandEnvironmentVariables([string]$script:Cfg.LogDir)
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        $file = Join-Path $dir ('stage-' + (Get-Date -Format 'yyyyMMdd') + '.csv')
+        $esc = { param($v) '"' + ([string]$v).Replace('"', '""').Replace("`r", ' ').Replace("`n", ' ') + '"' }
+        $line = (& $esc (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) + ',' + (& $esc $Action) + ',' + (& $esc $Result) + ',' + (& $esc $Details) + "`r`n"
+        if (-not (Test-Path -LiteralPath $file)) { $line = '"Time","Action","Result","Details"' + "`r`n" + $line }
+        [IO.File]::AppendAllText($file, $line, (New-Object Text.UTF8Encoding($true)))
+        # Mirror essential activity to OneDrive, but never block the dashboard on sync errors.
+        try {
+            $od = $env:OneDrive
+            if (-not $od) { $od = $env:OneDriveConsumer }
+            if (-not $od) { $od = $env:OneDriveCommercial }
+            if ($od -and (Test-Path -LiteralPath $od)) {
+                $odlog = Join-Path $od ('MeetingDashboard\Logs\' + $env:COMPUTERNAME)
+                if (-not (Test-Path -LiteralPath $odlog)) { New-Item -ItemType Directory -Path $odlog -Force | Out-Null }
+                $odfile = Join-Path $odlog ((Get-Date -Format 'yyyyMMdd') + '_MeetingDashboard.csv')
+                if (-not (Test-Path -LiteralPath $odfile)) { [IO.File]::AppendAllText($odfile, '"Time","Action","Result","Details"' + "`r`n", (New-Object Text.UTF8Encoding($true))) }
+                [IO.File]::AppendAllText($odfile, ((& $esc (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) + ',' + (& $esc $Action) + ',' + (& $esc $Result) + ',' + (& $esc $Details) + "`r`n"), (New-Object Text.UTF8Encoding($true)))
+            }
+        } catch {}
+    } catch {}
+}
+
+# Custom name of a button / section; empty = the original name.
+function Get-Name([string]$Key) { $v = ([string]$script:Cfg[$Key]).Trim(); if ($v) { $v } else { [string]$script:Defaults[$Key] } }
+function Get-Url([string]$Key) { 'http://' + $script:Cfg.Host + ':' + $script:Cfg.Port + [string]$script:Cfg[$Key] }
+function G([int]$cp) { [StageUI.Theme]::Glyph($cp) }
+function P([double]$v) { [int][Math]::Round($v * $script:UiScale) }
+
+# ---------------------------------------------------------------- background work (keeps UI responsive)
+$script:Pool = [runspacefactory]::CreateRunspacePool(4, 12)
+$script:Pool.Open()
+$script:Jobs = New-Object System.Collections.ArrayList
+
+function Start-Bg([string]$Code, [object[]]$ArgList, [scriptblock]$Done, $Ctx) {
+    $ps = [powershell]::Create()
+    $ps.RunspacePool = $script:Pool
+    [void]$ps.AddScript($Code)
+    if ($ArgList) { foreach ($a in $ArgList) { [void]$ps.AddArgument($a) } }
+    $h = $ps.BeginInvoke()
+    [void]$script:Jobs.Add([pscustomobject]@{ PS = $ps; Handle = $h; Done = $Done; Ctx = $Ctx })
+}
+
+$script:HttpFunc = @'
+function Invoke-StageHttp($Url, $Method, $Body, $TimeoutMs) {
+    [Net.ServicePointManager]::DefaultConnectionLimit = 32
+    $r = [pscustomobject]@{ Ok = $false; Code = 0; Body = ''; Error = ''; Ms = 0 }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $req = [Net.HttpWebRequest]::Create($Url)
+        $req.Method = $Method; $req.Timeout = $TimeoutMs; $req.ReadWriteTimeout = $TimeoutMs
+        $req.KeepAlive = $false; $req.Proxy = $null; $req.UserAgent = 'StageTabletDashboard'
+        if ($Method -eq 'POST') {
+            $bytes = [Text.Encoding]::UTF8.GetBytes([string]$Body)
+            $req.ContentType = 'text/plain; charset=utf-8'; $req.ContentLength = $bytes.Length
+            $st = $req.GetRequestStream(); try { $st.Write($bytes, 0, $bytes.Length) } finally { $st.Close() }
+        }
+        $resp = $req.GetResponse()
+        try {
+            $r.Code = [int]$resp.StatusCode
+            $rd = New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)
+            $r.Body = $rd.ReadToEnd(); $rd.Close()
+        } finally { $resp.Close() }
+        $r.Ok = ($r.Code -ge 200 -and $r.Code -lt 300)
+    } catch {
+        $ex = $_.Exception
+        while ($ex.InnerException) { $ex = $ex.InnerException }
+        $r.Error = $ex.Message
+    }
+    $r.Ms = $sw.ElapsedMilliseconds
+    $r
+}
+'@
+$script:CmdCode = 'param($Url, $Method, $Body, $TimeoutMs)' + "`n" + $script:HttpFunc + "`nInvoke-StageHttp `$Url `$Method `$Body `$TimeoutMs"
+$script:PollCode = 'param($Url, $TimeoutMs)' + "`n" + $script:HttpFunc + "`nInvoke-StageHttp `$Url 'GET' `$null `$TimeoutMs"
+$script:TcpCode = 'param($HostName, $Port, $Url, $TimeoutMs)' + "`n" + $script:HttpFunc + @'
+
+$t = [pscustomobject]@{ Tcp = $false; TcpMs = 0; Http = $null; Error = '' }
+$sw = [Diagnostics.Stopwatch]::StartNew()
+try {
+    $c = New-Object Net.Sockets.TcpClient
+    $ar = $c.BeginConnect($HostName, [int]$Port, $null, $null)
+    if ($ar.AsyncWaitHandle.WaitOne(2500)) { $c.EndConnect($ar); $t.Tcp = $true }
+    $c.Close()
+} catch { $t.Error = $_.Exception.Message }
+$t.TcpMs = $sw.ElapsedMilliseconds
+if ($t.Tcp) { $t.Http = Invoke-StageHttp $Url 'GET' $null $TimeoutMs }
+$t
+'@
+$script:ProcCode = @'
+param([string]$Exe, [string]$Arguments, [string]$WorkDir, [int]$TimeoutMs)
+$r = [pscustomobject]@{ Ok = $false; Output = ''; Code = -1 }
+try {
+    if (-not (Test-Path -LiteralPath $Exe)) { $r.Output = 'Not found: ' + $Exe; return $r }
+    if ($Exe -like '*adb.exe') {
+        # start the adb server without redirection (it would keep our pipes open)
+        $si = New-Object Diagnostics.ProcessStartInfo($Exe, 'start-server')
+        $si.CreateNoWindow = $true; $si.UseShellExecute = $false; $si.WorkingDirectory = $WorkDir
+        $sp = [Diagnostics.Process]::Start($si); [void]$sp.WaitForExit(10000)
+    }
+    $psi = New-Object Diagnostics.ProcessStartInfo($Exe, $Arguments)
+    $psi.WorkingDirectory = $WorkDir; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($TimeoutMs)) { try { $p.Kill() } catch {}; $r.Output = 'Timeout'; return $r }
+    $txt = ''
+    if ($o.Wait(2000)) { $txt += $o.Result }
+    if ($e.Wait(2000)) { $txt += $e.Result }
+    $r.Output = $txt.Trim(); $r.Code = $p.ExitCode; $r.Ok = ($p.ExitCode -eq 0)
+} catch { $r.Output = $_.Exception.Message }
+$r
+'@
+$script:ScriptCode = @'
+param([string]$ScriptPath, [hashtable]$Params)
+$r = [pscustomobject]@{ Ok = $false; Output = '' }
+try {
+    $lines = New-Object System.Collections.Generic.List[string]
+    try { & $ScriptPath @Params 2>&1 | ForEach-Object { $lines.Add([string]$_) } } catch { $lines.Add('ERROR: ' + $_.Exception.Message) }
+    $r.Output = ($lines -join "`r`n")
+    $r.Ok = ($r.Output -match '(?m)^OK\s*$')
+} catch { $r.Output = $_.Exception.Message }
+$r
+'@
+$script:ZoomProbeCode = @'
+param([long]$Hwnd)
+$r = [pscustomobject]@{ Muted = $null; VideoOn = $null; Error = '' }
+try {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $A = [System.Windows.Automation.AutomationElement]
+    $root = $A::FromHandle([IntPtr]$Hwnd)
+    $cond = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    foreach ($el in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
+        $n = [string]$el.Current.Name
+        if ($n -match '(?i)\ball\b|everyone') { continue }
+        if ($n -match '(?i)^unmute') { $r.Muted = $true } elseif ($n -match '(?i)^mute' -and $null -eq $r.Muted) { $r.Muted = $false }
+        if ($n -match '(?i)^start (my )?video') { $r.VideoOn = $false } elseif ($n -match '(?i)^stop (my )?video') { $r.VideoOn = $true }
+    }
+} catch { $r.Error = $_.Exception.Message }
+$r
+'@
+$script:ZoomClickCode = @'
+param([int[]]$Ids, [string]$Pattern, [int]$Tries)
+$r = [pscustomobject]@{ Ok = $false; Name = ''; Error = '' }
+try {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $A = [System.Windows.Automation.AutomationElement]
+    $btnCond = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    for ($i = 0; $i -lt $Tries -and -not $r.Ok; $i++) {
+        Start-Sleep -Milliseconds 250
+        foreach ($id in $Ids) {
+            $pc = New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty, $id)
+            foreach ($w in $A::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $pc)) {
+                foreach ($b in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)) {
+                    $n = [string]$b.Current.Name
+                    if ($n -match $Pattern) {
+                        $ip = $null
+                        if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$ip)) { $ip.Invoke(); $r.Ok = $true; $r.Name = $n; break }
+                    }
+                }
+                if ($r.Ok) { break }
+            }
+            if ($r.Ok) { break }
+        }
+    }
+} catch { $r.Error = $_.Exception.Message }
+$r
+'@
+
+# ---------------------------------------------------------------- UI helpers
+$Thm = [StageUI.Theme]
+function Place($c, $x, $y, $w, $h) { $c.SetBounds((P $x), (P $y), (P $w), (P $h)) }
+function New-Card($parent, [string]$title, [int]$icon, $c1, $c2, $x, $y, $w, $h) {
+    $p = New-Object StageUI.RoundPanel
+    $p.Title = $title
+    if ($icon) { $p.Icon = G $icon }
+    $p.Color1 = $c1; $p.Color2 = $c2
+    if (-not $title) { $p.HeaderHeight = 0 }
+    Place $p $x $y $w $h
+    $parent.Controls.Add($p)
+    $p
+}
+function New-Btn($parent, [string]$text, [int]$icon, [string]$kind, $color, $x, $y, $w, $h, [scriptblock]$onClick) {
+    $b = New-Object StageUI.GlowButton
+    $b.Text = $text
+    if ($icon) { $b.Icon = G $icon }
+    $b.Kind = [StageUI.BtnKind]$kind
+    $b.BaseColor = $color
+    Place $b $x $y $w $h
+    if ($onClick) { $b.Add_Click($onClick) }
+    $parent.Controls.Add($b)
+    $b
+}
+function New-Label($parent, [string]$text, $x, $y, $w, $h, [float]$size = 9.5, [string]$style = 'Regular', $color = $null, [string]$align = 'MiddleLeft') {
+    $l = New-Object Windows.Forms.Label
+    $l.AutoSize = $false; $l.BackColor = [Drawing.Color]::Transparent
+    $l.Text = $text; $l.TextAlign = $align
+    $l.Font = $Thm::F('Segoe UI', $size, [Drawing.FontStyle]$style)
+    if ($color) { $l.ForeColor = $color } else { $l.ForeColor = $Thm::Text }
+    Place $l $x $y $w $h
+    $parent.Controls.Add($l)
+    $l
+}
+function New-IconLabel($parent, [int]$icon, $x, $y, $w, $h, [float]$size, $color) {
+    $l = New-Object Windows.Forms.Label
+    $l.AutoSize = $false; $l.BackColor = [Drawing.Color]::Transparent; $l.TextAlign = 'MiddleCenter'
+    $l.Text = (G $icon); $l.Font = $Thm::IconFont($size); $l.ForeColor = $color
+    Place $l $x $y $w $h
+    $parent.Controls.Add($l)
+    $l
+}
+function New-Text($parent, [string]$value, $x, $y, $w, $h, [bool]$multi = $false) {
+    $t = New-Object Windows.Forms.TextBox
+    $t.Font = $Thm::F('Segoe UI', 10, [Drawing.FontStyle]::Regular)
+    $t.BorderStyle = 'FixedSingle'
+    if ($multi) { $t.Multiline = $true; $t.ScrollBars = 'Vertical'; $t.AcceptsReturn = $true }
+    $t.Text = $value
+    Place $t $x $y $w $h
+    $parent.Controls.Add($t)
+    $t
+}
+function New-Line($parent, $x, $y, $w) {
+    $l = New-Object Windows.Forms.Label
+    $l.BackColor = [Drawing.Color]::FromArgb(224, 231, 242)
+    $l.SetBounds((P $x), (P $y), (P $w), 1)
+    $parent.Controls.Add($l)
+}
+
+$script:StatusLabel = $null
+function Set-Status([string]$Text, [string]$Kind = 'info') {
+    if (-not $script:StatusLabel) { return }
+    $script:StatusLabel.Text = (Get-Date -Format 'HH:mm:ss') + '   ' + $Text
+    switch ($Kind) {
+        'error' { $script:StatusLabel.ForeColor = $Thm::Red }
+        'ok' { $script:StatusLabel.ForeColor = $Thm::Green }
+        'warn' { $script:StatusLabel.ForeColor = $Thm::Orange }
+        default { $script:StatusLabel.ForeColor = $Thm::Muted }
+    }
+}
+
+# ---------------------------------------------------------------- tablet commands
+$script:PendingHide = 0
+$script:PendingCommands = 0
+$script:PollNow = $false
+function Invoke-Tablet([string]$PathKey, $Body, $Button, [scriptblock]$After, [scriptblock]$Failed) {
+    $url = Get-Url $PathKey
+    $method = 'GET'
+    if ($null -ne $Body) { $method = 'POST' }
+    Set-Status ('Sending ' + $script:Cfg[$PathKey] + ' ...')
+    $ctx = @{ Button = $Button; Path = [string]$script:Cfg[$PathKey]; Body = $Body; After = $After; Failed = $Failed }
+    $script:PendingCommands++
+    Start-Bg $script:CmdCode @($url, $method, $Body, [int]$script:Cfg.Timeout) {
+        param($r, $ctx)
+        $script:PendingCommands = [Math]::Max(0, $script:PendingCommands - 1)
+        $ok = ($null -ne $r -and $r.Ok)
+        if ($ctx.Button) { $ctx.Button.Flash($ok) }
+        if ($ok) {
+            Set-Status ('OK  ' + $ctx.Path + '  (' + $r.Ms + ' ms)') 'ok'
+            Write-Log $ctx.Path 'OK' ([string]$ctx.Body)
+            if ($ctx.After) { & $ctx.After $r }
+        } else {
+            $err = 'no response'
+            if ($r) { $err = $r.Error; if ($r.Code) { $err = 'HTTP ' + $r.Code } }
+            if (-not $err) { $err = 'no response' }
+            Set-Status ('FAILED  ' + $ctx.Path + '  ' + $err) 'error'
+            Write-Log $ctx.Path 'ERROR' $err
+            if ($ctx.Failed) { & $ctx.Failed $err }
+        }
+        if ($ctx.Path -match 'stopwatch|screen') { $script:PollNow = $true; $script:LastPoll = [DateTime]::MinValue }
+    } $ctx
+}
+
+# ---------------------------------------------------------------- stopwatch / connection state
+$script:SwSec = -1; $script:SwState = 'unknown'; $script:SwSync = [DateTime]::UtcNow; $script:Fails = 0
+$script:PollBusy = $false; $script:ScreenPollBusy = $false; $script:LastPoll = [DateTime]::MinValue; $script:LastScreenPoll = [DateTime]::MinValue; $script:PollGeneration = -1
+
+function Parse-Elapsed([string]$t) {
+    if (-not $t) { return -1 }
+    $sec = 0
+    foreach ($part in $t.Trim().Split(':')) {
+        $n = 0
+        if (-not [int]::TryParse($part, [ref]$n)) { return -1 }
+        $sec = $sec * 60 + $n
+    }
+    return $sec
+}
+function Format-Elapsed([int]$sec) {
+    if ($sec -lt 0) { return '--:--' }
+    $h = [int][Math]::Floor($sec / 3600); $m = [int][Math]::Floor(($sec % 3600) / 60); $s2 = $sec % 60
+    if ($h -gt 0) { return ('{0}:{1:00}:{2:00}' -f $h, $m, $s2) }
+    return ('{0:00}:{1:00}' -f $m, $s2)
+}
+function Set-SwPill([string]$state) {
+    $p = $script:UI.SwPill
+    switch ($state) {
+        'running' { $p.SetState([Drawing.Color]::FromArgb(214, 245, 224), [Drawing.Color]::FromArgb(18, 120, 56), $Thm::Green, 'Running', ''); $p.Icon = G 0x25B6 }
+        'paused' { $p.SetState([Drawing.Color]::FromArgb(255, 236, 214), [Drawing.Color]::FromArgb(170, 84, 0), $Thm::Orange, 'Paused', ''); $p.Icon = G 0x23F8 }
+        'stopped' { $p.SetState([Drawing.Color]::FromArgb(232, 236, 243), [Drawing.Color]::FromArgb(70, 82, 104), $Thm::Gray, 'Stopped', ''); $p.Icon = G 0x23F9 }
+        default { $p.SetState([Drawing.Color]::FromArgb(236, 238, 242), [Drawing.Color]::FromArgb(110, 118, 132), $Thm::Gray, 'Unknown', ''); $p.Icon = '' }
+    }
+}
+function Set-Connection([string]$state, [string]$detail) {
+    $p = $script:UI.Conn
+    $sub = $script:Cfg.Host + ':' + $script:Cfg.Port
+    switch ($state) {
+        'ok' { $p.SetState([Drawing.Color]::FromArgb(214, 245, 224), [Drawing.Color]::FromArgb(18, 120, 56), $Thm::Green, 'Connected', $sub) }
+        'checking' { $p.SetState([Drawing.Color]::FromArgb(255, 241, 214), [Drawing.Color]::FromArgb(160, 92, 0), $Thm::Orange, 'Checking...', $sub) }
+        default { $p.SetState([Drawing.Color]::FromArgb(253, 222, 222), [Drawing.Color]::FromArgb(170, 30, 36), $Thm::Red, 'Offline', $sub) }
+    }
+}
+# Manual screen check: one /screenstatus request only when "Check Screen" is pressed (no automatic polling).
+$script:ScreenCheckBusy = $false
+function Set-ScreenCheck([string]$state, [string]$detail) {
+    $b = $script:UI.ScrCheck
+    if (-not $b) { return }
+    switch ($state) {
+        'on'       { $b.BaseColor = $Thm::Green; $b.Text = 'Screen ON' }
+        'off'      { $b.BaseColor = $Thm::Red; $b.Text = 'Screen OFF' }
+        'checking' { $b.BaseColor = $Thm::Orange; $b.Text = 'Checking...' }
+        'unknown'  { $b.BaseColor = $Thm::Gray; $b.Text = 'Unknown' }
+        default    { $b.BaseColor = $Thm::Gray; $b.Text = (Get-Name 'TCCheckName') }
+    }
+    $tip = 'Reads the screen status once from the tablet (no automatic polling).'
+    if ($detail) { $tip = $detail + "`r`n" + $tip }
+    if ($script:Tips) { $script:Tips.SetToolTip($b, $tip) }
+}
+function Get-ScreenStateFromBody([string]$body) {
+    if (-not $body) { return '' }
+    $d = $null
+    try { $d = $body | ConvertFrom-Json } catch {}
+    if ($d) {
+        foreach ($k in @('screen', 'status', 'state')) {
+            $v = $null
+            try { $v = [string]$d.$k } catch {}
+            if ($v) { $v = $v.Trim().ToLowerInvariant(); if ($v -match '^(on|true|1|awake|unlocked)$') { return 'on' }; if ($v -match '^(off|false|0|asleep|locked)$') { return 'off' } }
+        }
+    }
+    $t = $body.Trim().ToLowerInvariant()
+    if ($t -match '\boff\b') { return 'off' }
+    if ($t -match '\bon\b') { return 'on' }
+    return ''
+}
+function Check-Screen($btn) {
+    if ($script:ScreenCheckBusy) { return }
+    $script:ScreenCheckBusy = $true
+    Set-ScreenCheck 'checking' ''
+    Set-Status ('Checking screen status ' + $script:Cfg.ScreenStatusPath + ' ...')
+    Start-Bg $script:PollCode @((Get-Url 'ScreenStatusPath'), [int]$script:Cfg.Timeout) {
+        param($r, $ctx)
+        $script:ScreenCheckBusy = $false
+        $when = Get-Date -Format 'HH:mm:ss'
+        $state = ''
+        if ($r -and $r.Ok) { $state = Get-ScreenStateFromBody ([string]$r.Body) }
+        if ($state -eq 'on' -or $state -eq 'off') {
+            Set-ScreenCheck $state ('Last check: ' + $when + ' (' + $r.Ms + ' ms)')
+            $ctx.Flash($true)
+            Set-Status ('Screen ' + $state.ToUpperInvariant() + '  (checked ' + $when + ', ' + $r.Ms + ' ms)') 'ok'
+            Write-Log 'SCREEN' $state.ToUpperInvariant() ''
+        } else {
+            $err = 'no response'
+            if ($r) { if ($r.Ok) { $err = 'unexpected reply: ' + ([string]$r.Body).Trim() } elseif ($r.Code) { $err = 'HTTP ' + $r.Code } elseif ($r.Error) { $err = $r.Error } }
+            if ($err.Length -gt 90) { $err = $err.Substring(0, 87) + '...' }
+            Set-ScreenCheck 'unknown' ('Last check: ' + $when + ' - ' + $err)
+            $ctx.Flash($false)
+            Set-Status ('Screen status unknown - ' + $err) 'error'
+            Write-Log 'SCREEN' 'UNKNOWN' $err
+        }
+    } $btn
+}
+function Set-TestResult([string]$state, [string]$sub) {
+    $p = $script:UI.TestResult
+    if (-not $p) { return }
+    switch ($state) {
+        'ok'      { $p.Icon = G 0x2714; $p.SetState([Drawing.Color]::FromArgb(214, 245, 224), [Drawing.Color]::FromArgb(18, 120, 56), $Thm::Green, 'Succeeded', $sub) }
+        'warn'    { $p.Icon = G 0x26A0; $p.SetState([Drawing.Color]::FromArgb(255, 236, 214), [Drawing.Color]::FromArgb(170, 84, 0), $Thm::Orange, 'Partial', $sub) }
+        'fail'    { $p.Icon = G 0x2716; $p.SetState([Drawing.Color]::FromArgb(253, 222, 222), [Drawing.Color]::FromArgb(170, 30, 36), $Thm::Red, 'Failed', $sub) }
+        'testing' { $p.Icon = ''; $p.SetState([Drawing.Color]::FromArgb(255, 241, 214), [Drawing.Color]::FromArgb(160, 92, 0), $Thm::Orange, 'Testing...', $sub) }
+        default   { $p.Icon = ''; $p.SetState([Drawing.Color]::FromArgb(236, 238, 242), [Drawing.Color]::FromArgb(110, 118, 132), $Thm::Gray, 'Not tested', '') }
+    }
+}
+
+$script:PollBusy = $false
+$script:ScreenPollBusy = $false
+$script:LastScreenPoll = [DateTime]::MinValue
+$script:OnPoll = {
+    param($sw,$ctx)
+    if ($ctx -ne $script:ConfigGeneration) { return }
+    $script:PollBusy = $false
+    if ($sw -and $sw.Ok) {
+        $data = $null
+        try { $data = $sw.Body | ConvertFrom-Json } catch {}
+        if ($data -and $data.status -and $data.elapsed) {
+            $script:Fails = 0; $script:LastSuccess = Get-Date
+            $script:SwState = ([string]$data.status).Trim().ToLowerInvariant()
+            $script:SwSec = Parse-Elapsed ([string]$data.elapsed)
+            $script:SwSync = [DateTime]::UtcNow
+            $script:UI.Clock.Text = Format-Elapsed $script:SwSec
+            $script:UI.Clock.Dim = $false
+            Set-SwPill $script:SwState
+            Set-Connection 'ok' ''
+        }
+    } else {
+        $script:Fails++
+        # A stopwatch timeout is not proof that the tablet is offline.
+        if ($script:LastSuccess -eq [DateTime]::MinValue) { Set-Connection 'checking' '' }
+        Write-Log 'POLL' 'STALE' 'Stopwatch status did not respond'
+    }
+}
+function Start-Poll {
+    if ($script:PollBusy) { return }
+    $script:PollBusy = $true
+    $script:LastPoll = [DateTime]::UtcNow
+    if ($script:PendingCommands -gt 0) { $script:PollBusy = $false; return }
+    Start-Bg $script:PollCode @((Get-Url 'StopwatchStatusPath'), [int]$script:Cfg.Timeout) $script:OnPoll $script:ConfigGeneration
+}
+# ---------------------------------------------------------------- PC Zoom
+$script:Zoom = @{ Muted = $null; VideoOn = $null; MuteAll = $null; Found = $false; ProbeBusy = $false; LastProbe = [DateTime]::MinValue }
+function Update-ZoomLeds {
+    $u = $script:UI
+    $u.ZStart.Led = $(if ($script:Zoom.Found) { 1 } else { 3 })
+    $u.ZMuteAll.Led = $(if ($null -eq $script:Zoom.MuteAll) { 3 } elseif ($script:Zoom.MuteAll) { 2 } else { 1 })
+    $u.ZCamera.Led = $(if ($null -eq $script:Zoom.VideoOn) { 3 } elseif ($script:Zoom.VideoOn) { 1 } else { 2 })
+    $u.ZAudio.Led = $(if ($null -eq $script:Zoom.Muted) { 3 } elseif ($script:Zoom.Muted) { 2 } else { 1 })
+}
+function Start-ZoomProbe {
+    if ($script:Zoom.ProbeBusy -or -not $script:Cfg.PcZoomEnabled) { return }
+    $h = [StageUI.ZoomWin]::FindMeeting()
+    $script:Zoom.LastProbe = [DateTime]::UtcNow
+    $script:Zoom.Found = ($h -ne [IntPtr]::Zero)
+    if (-not $script:Zoom.Found) { $script:Zoom.Muted = $null; $script:Zoom.VideoOn = $null; Update-ZoomLeds; return }
+    $script:Zoom.ProbeBusy = $true
+    Start-Bg $script:ZoomProbeCode @($h.ToInt64()) {
+        param($r, $ctx)
+        $script:Zoom.ProbeBusy = $false
+        if ($r) {
+            if ($null -ne $r.Muted) { $script:Zoom.Muted = [bool]$r.Muted }
+            if ($null -ne $r.VideoOn) { $script:Zoom.VideoOn = [bool]$r.VideoOn }
+        }
+        Update-ZoomLeds
+    } $null
+}
+function Send-ZoomKeys([string]$Keys, $Button) {
+    if (-not $Keys) { $Button.Flash($false); Set-Status 'No shortcut configured (Settings > PC Zoom).' 'warn'; return $false }
+    if ($script:Cfg.PcZoomGlobalKeys) {
+        [StageUI.ZoomWin]::SendGlobal($Keys); $Button.Flash($true); return $true
+    }
+    $h = [StageUI.ZoomWin]::FindMeeting()
+    if ($h -eq [IntPtr]::Zero) { $Button.Flash($false); Set-Status 'Zoom meeting window not found on this PC.' 'error'; return $false }
+    $ok = [StageUI.ZoomWin]::SendTo($h, $Keys, $script:Form.Handle)
+    $Button.Flash($ok)
+    if (-not $ok) { Set-Status 'Windows blocked switching to Zoom. Enable Zoom global shortcuts (see Settings > PC Zoom).' 'warn' }
+    return $ok
+}
+function Invoke-ZoomButton([string]$Pattern, [string]$Label, $Button, [bool]$OpenPanel) {
+    $ids = [StageUI.ZoomWin]::ZoomPids()
+    if ($ids.Count -eq 0) { $Button.Flash($false); Set-Status 'Zoom is not running.' 'error'; return }
+    Set-Status ('Zoom: looking for "' + $Label + '" ...')
+    Start-Bg $script:ZoomClickCode @($ids, $Pattern, 10) {
+        param($r, $ctx)
+        if ($r -and $r.Ok) { $ctx.Button.Flash($true); Set-Status ('Zoom: ' + $r.Name) 'ok'; Write-Log 'PCZOOM' 'OK' $r.Name }
+        elseif ($ctx.OpenPanel) {
+            $ctx.OpenPanel = $false
+            if (Send-ZoomKeys '%u' $ctx.Button) {
+                Start-Bg $script:ZoomClickCode @([StageUI.ZoomWin]::ZoomPids(), $ctx.Pattern, 8) $script:ZoomClickDone $ctx
+            }
+        } else {
+            $ctx.Button.FlashWith($Thm::Orange)
+            Set-Status ('Zoom: "' + $ctx.Label + '" not found - finish it in the Zoom window.') 'warn'
+            Write-Log 'PCZOOM' 'NOTFOUND' $ctx.Label
+        }
+    } @{ Button = $Button; Pattern = $Pattern; Label = $Label; OpenPanel = $OpenPanel }
+}
+$script:ZoomClickDone = {
+    param($r, $ctx)
+    if ($r -and $r.Ok) { $ctx.Button.Flash($true); Set-Status ('Zoom: ' + $r.Name) 'ok' }
+    else { $ctx.Button.FlashWith($Thm::Orange); Set-Status ('Zoom: "' + $ctx.Label + '" not found (host only / no raised hands?).') 'warn' }
+}
+function Get-ZoomLaunchUrl([string]$link) {
+    if ($link -match '^https?://([a-z0-9-]+\.)?zoom\.us/(j|w)/(\d+)(\?pwd=([^&#]+))?') {
+        $u = 'zoommtg://zoom.us/join?action=join&confno=' + $Matches[3]
+        if ($Matches[5]) { $u += '&pwd=' + $Matches[5] }
+        return $u
+    }
+    return $link
+}
+
+# ================================================================ MAIN WINDOW (v1.1.7 - rebuilt to match the approved layout)
+$script:UI = @{}
+$U = $script:UI
+$form = New-Object StageUI.StageForm
+$script:Form = $form
+$form.Text = 'Meeting Dashboard v' + $script:StageVersion + $(if ($script:Scope -eq 'All') { '  (All users)' } else { '' })
+$form.ClientSize = New-Object Drawing.Size((P 520), (P 760))
+$form.FormBorderStyle = 'FixedSingle'; $form.MaximizeBox = $false; $form.StartPosition = 'CenterScreen'
+$form.KeyPreview = $true
+if (Test-Path -LiteralPath $script:IconPath) { $form.Icon = New-Object Drawing.Icon($script:IconPath) }
+$tips = New-Object Windows.Forms.ToolTip
+$script:Tips = $tips
+
+# ---- header: logo | version | Info | Logs | Settings
+$logo = New-Object Windows.Forms.PictureBox
+$logo.SizeMode = 'Zoom'; $logo.BackColor = [Drawing.Color]::Transparent
+$pngPath = Join-Path $PSScriptRoot 'StageTablet.png'
+if (Test-Path -LiteralPath $pngPath) { $logo.Image = [Drawing.Image]::FromFile($pngPath) }
+Place $logo 12 5 32 32
+$form.Controls.Add($logo)
+$ver = New-Btn $form ('v' + $script:StageVersion) 0 'Filled' $Thm::Blue 52 8 106 26 { Check-MeetingVersion $this }
+$ver.TextSize = 9; $ver.Radius = 13
+$tips.SetToolTip($ver, 'Check for a newer version')
+$U.Help = New-Btn $form 'Info' 0x2139 'Light' $Thm::Blue 170 6 80 30 { Show-Help }
+$U.Help.IconSize = 14; $U.Help.TextSize = 9.5
+$U.Logs = New-Btn $form 'Logs' 0x1F4C2 'Light' $Thm::Orange 256 6 84 30 { Open-Logs }
+$U.Logs.IconSize = 12; $U.Logs.TextSize = 9.5
+$U.Power = New-Btn $form '' 0 'Filled' $Thm::Red 473 5 33 34 { $script:Form.Close() }
+$U.Power.Power = $true
+$tips.SetToolTip($U.Power, 'Close Meeting Dashboard')
+$U.Gear = New-Btn $form 'Settings' 0x2699 'Light' $Thm::Blue 346 6 118 30 { if (((Get-Date) - $script:GearRight).TotalMilliseconds -lt 800) { return }; Open-Settings 'General' }
+$script:GearRight = [DateTime]::MinValue
+$U.Gear.Add_MouseDown({ if ($_.Button -eq [Windows.Forms.MouseButtons]::Right) { $script:GearRight = Get-Date } })
+$U.Gear.IconSize = 12; $U.Gear.TextSize = 9.5
+$tips.SetToolTip($U.Gear, 'Settings (right-click: Advanced, Backup & Restore)')
+
+# ---- connection row: status | Test Connection | result
+$U.Conn = New-Object StageUI.Pill
+$U.Conn.Icon = G 0x1F4F6
+Place $U.Conn 10 40 186 40
+$form.Controls.Add($U.Conn)
+$U.Test = New-Btn $form 'Test Connection' 0x1F4F6 'Light' $Thm::Teal 202 44 138 32 { Test-Tablet $this $null }
+$U.Test.IconSize = 11; $U.Test.TextSize = 8.5
+$U.TestResult = New-Object StageUI.Pill
+Place $U.TestResult 346 40 164 40
+$form.Controls.Add($U.TestResult)
+
+# ---- STOPWATCH
+$c = New-Card $form 'Stopwatch' 0x23F1 $Thm::Purple ([Drawing.Color]::FromArgb(84, 40, 180)) 10 112 500 144
+$U.SwCard = $c
+$U.Clock = New-Object StageUI.BigClock
+$U.Clock.Text = '--:--'; $U.Clock.Dim = $true
+Place $U.Clock 12 44 196 50; $c.Controls.Add($U.Clock)
+$U.SwPill = New-Object StageUI.Pill
+Place $U.SwPill 218 48 184 42; $c.Controls.Add($U.SwPill)
+$U.SwRefresh = New-Btn $c '' 0x1F504 'Light' $Thm::Purple 446 48 42 42 { $script:PollNow = $true; $this.Flash($true) }
+$U.SwRefresh.IconSize = 14
+$tips.SetToolTip($U.SwRefresh, 'Read the stopwatch from the tablet now')
+$U.SwStart = New-Btn $c 'Start' 0x25B6 'Filled' $Thm::Green 12 98 153 36 { Invoke-Tablet 'StartPath' $null $this $null }
+$U.SwPause = New-Btn $c 'Pause' 0x23F8 'Filled' $Thm::Orange 174 98 153 36 { Invoke-Tablet 'StopPath' $null $this $null }
+$U.SwReset = New-Btn $c 'Reset' 0x1F504 'Filled' $Thm::Purple 336 98 152 36 { Invoke-Tablet 'ResetPath' $null $this $null }
+
+# ---- MESSAGES
+$m = New-Card $form 'Messages' 0x1F4AC $Thm::Blue ([Drawing.Color]::FromArgb(20, 84, 196)) 10 264 500 160
+$U.MsgCard = $m
+$U.Msg = New-Text $m '' 12 44 208 26 $false
+$U.Msg.Font = $Thm::F('Segoe UI', 10, [Drawing.FontStyle]::Regular)
+$U.Timed = New-Object Windows.Forms.RadioButton
+$U.Timed.Text = 'Timed'; $U.Timed.Checked = $true; $U.Timed.BackColor = [Drawing.Color]::White; $U.Timed.Font = $Thm::F('Segoe UI', 9, [Drawing.FontStyle]::Regular)
+Place $U.Timed 226 44 64 26; $m.Controls.Add($U.Timed)
+$U.Until = New-Object Windows.Forms.RadioButton
+$U.Until.Text = 'Until dismissed'; $U.Until.BackColor = [Drawing.Color]::White; $U.Until.Font = $U.Timed.Font
+Place $U.Until 292 44 118 26; $m.Controls.Add($U.Until)
+$U.Secs = New-Object Windows.Forms.ComboBox
+$U.Secs.DropDownStyle = 'DropDownList'; $U.Secs.Font = $U.Timed.Font
+foreach ($v in @('5 s', '10 s', '15 s', '20 s', '30 s', '45 s', '60 s', '90 s', '120 s')) { [void]$U.Secs.Items.Add($v) }
+$U.Secs.SelectedItem = ([string]$script:Cfg.DefaultSeconds + ' s')
+if ($U.Secs.SelectedIndex -lt 0) { $U.Secs.SelectedIndex = 1 }
+Place $U.Secs 414 45 74 24; $m.Controls.Add($U.Secs)
+$U.Until.Add_CheckedChanged({ $script:UI.Secs.Enabled = -not $script:UI.Until.Checked })
+function Get-DisplaySeconds { if ($script:UI.Until.Checked) { return 0 } return [int](([string]$script:UI.Secs.SelectedItem) -replace '\D', '') }
+
+# quick messages (above Send / Hide)
+$U.Quick = @()
+for ($i = 0; $i -lt 3; $i++) {
+    $qb = New-Btn $m '' 0x1F5E8 'Light' $Thm::Blue (12 + $i * 161) 78 154 32 {
+        $script:UI.Msg.Text = [string]$script:Cfg.Presets[[int]$this.Payload]
+        $script:UI.Msg.Focus(); $script:UI.Msg.SelectionStart = $script:UI.Msg.TextLength
+    }
+    $qb.Payload = [string]$i
+    $qb.TextSize = 9; $qb.IconSize = 10
+    $U.Quick += $qb
+}
+
+function Send-Now($btn) {
+    $txt = $script:UI.Msg.Text.Trim()
+    if (-not $txt) { $btn.Flash($false); Set-Status 'Type a message first.' 'warn'; return }
+    $script:HideTimer.Stop()
+    $script:PendingHide = Get-DisplaySeconds
+    Invoke-Tablet 'ShowPath' $txt $btn { if ($script:PendingHide -gt 0) { $script:HideTimer.Interval = $script:PendingHide * 1000; $script:HideTimer.Start() } }
+}
+$U.Send = New-Btn $m 'Send Message' 0x2709 'Filled' $Thm::Blue 12 116 136 34 { Send-Now $this }
+$U.Hide = New-Btn $m 'Hide Message' 0x2716 'Filled' $Thm::Red 154 116 136 34 { $script:HideTimer.Stop(); Invoke-Tablet 'HidePath' $null $this $null }
+$U.ScheduleOpen = New-Btn $m 'Scheduled' 0x1F4C5 'Light' $Thm::Blue 296 116 118 34 { Open-Schedules }
+$U.EditQuick = New-Btn $m 'Edit' 0x270F 'Light' $Thm::Blue 420 116 68 34 { Open-Settings 'Quick' }
+foreach ($b in @($U.Send, $U.Hide, $U.ScheduleOpen, $U.EditQuick)) { $b.TextSize = 9; $b.IconSize = 10 }
+$tips.SetToolTip($U.ScheduleOpen, 'Scheduled Messages (today)')
+$tips.SetToolTip($U.Msg, 'Message for the speaker (Ctrl+Enter = Send)')
+$tips.SetToolTip($U.EditQuick, 'Edit Quick Messages')
+
+# ---- Scheduled Messages (separate window)
+$script:Schedules = New-Object System.Collections.ArrayList
+$sd = New-Object StageUI.StageForm
+$sd.Text = 'Scheduled Messages (Today) - Meeting Dashboard'
+$sd.ClientSize = New-Object Drawing.Size((P 470), (P 268))
+$sd.FormBorderStyle = 'FixedSingle'; $sd.MaximizeBox = $false; $sd.MinimizeBox = $false; $sd.StartPosition = 'CenterParent'
+$sd.ShowInTaskbar = $false
+if ($form.Icon) { $sd.Icon = $form.Icon }
+$sd.Add_FormClosing({ if ($_.CloseReason -eq [Windows.Forms.CloseReason]::UserClosing) { $_.Cancel = $true; $this.Hide() } })
+$script:ScheduleDialog = $sd
+$sc = New-Card $sd 'Scheduled Messages (today)' 0x1F4C5 $Thm::Blue ([Drawing.Color]::FromArgb(20, 84, 196)) 10 10 450 206
+$U.SchTime = New-Object Windows.Forms.DateTimePicker
+$U.SchTime.Format = 'Custom'; $U.SchTime.CustomFormat = 'HH:mm'; $U.SchTime.ShowUpDown = $true
+$U.SchTime.Font = $Thm::F('Segoe UI', 11, [Drawing.FontStyle]::Regular)
+$U.SchTime.Value = (Get-Date).AddMinutes(10)
+Place $U.SchTime 12 46 80 30; $sc.Controls.Add($U.SchTime)
+$U.SchText = New-Text $sc '' 100 46 292 30
+$U.SchAdd = New-Btn $sc '' 0x2795 'Filled' $Thm::Blue 400 44 38 34 { Add-Schedule $this }
+$U.SchAdd.IconSize = 12
+$tips.SetToolTip($U.SchAdd, 'Add (empty text = use the text of the main message box)')
+$U.SchList = New-Object Windows.Forms.ListBox
+$U.SchList.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Regular)
+$U.SchList.BorderStyle = 'FixedSingle'; $U.SchList.IntegralHeight = $false
+Place $U.SchList 12 86 380 108; $sc.Controls.Add($U.SchList)
+$U.SchDel = New-Btn $sc '' 0x1F5D1 'Light' $Thm::Red 400 86 38 34 {
+    $i = $script:UI.SchList.SelectedIndex
+    if ($i -ge 0) { $script:Schedules.RemoveAt($i); Refresh-Schedules; Set-Status 'Scheduled message removed.' }
+}
+$U.SchDel.IconSize = 12
+$tips.SetToolTip($U.SchDel, 'Remove the selected scheduled message')
+$null = New-Label $sd 'Scheduled messages are sent only while the dashboard is open. Display time = Timed / Until dismissed in the main window.' 12 220 330 40 8.5 'Regular' $Thm::Muted
+$null = New-Btn $sd 'Close' 0x2716 'Light' $Thm::Red 350 222 110 38 { $script:ScheduleDialog.Hide() }
+function Open-Schedules {
+    if ($script:ScheduleDialog.Visible) { $script:ScheduleDialog.Activate(); return }
+    [void]$script:ScheduleDialog.ShowDialog($script:Form)
+}
+function Refresh-Schedules {
+    $script:UI.SchList.Items.Clear()
+    foreach ($it in $script:Schedules) {
+        $d = $(if ($it.Secs -gt 0) { [string]$it.Secs + 's' } else { 'until dismissed' })
+        [void]$script:UI.SchList.Items.Add(($it.Due.ToString('HH:mm') + '   ' + $it.Text + '   (' + $d + ')'))
+    }
+    $n = $script:Schedules.Count
+    $script:UI.ScheduleOpen.Text = $(if ($n -gt 0) { (Get-Name 'MSGScheduledName') + ' (' + $n + ')' } else { Get-Name 'MSGScheduledName' })
+}
+function Add-Schedule($btn) {
+    $txt = $script:UI.SchText.Text.Trim()
+    if (-not $txt) { $txt = $script:UI.Msg.Text.Trim() }
+    if (-not $txt) { $btn.Flash($false); Set-Status 'Type the scheduled message.' 'warn'; return }
+    $tm = $script:UI.SchTime.Value
+    $due = (Get-Date).Date.AddHours($tm.Hour).AddMinutes($tm.Minute)
+    if ($due -le (Get-Date)) { $btn.Flash($false); Set-Status 'Choose a time later today.' 'warn'; return }
+    [void]$script:Schedules.Add([pscustomobject]@{ Due = $due; Text = $txt; Secs = (Get-DisplaySeconds) })
+    $sorted = @($script:Schedules | Sort-Object Due)
+    $script:Schedules.Clear(); foreach ($x in $sorted) { [void]$script:Schedules.Add($x) }
+    Refresh-Schedules
+    $script:UI.SchText.Text = ''
+    $btn.Flash($true)
+    Set-Status ('Scheduled for ' + $due.ToString('HH:mm') + ' (runs while this app is open).') 'ok'
+    Write-Log 'SCHEDULE' 'ADDED' ($due.ToString('HH:mm') + ' ' + $txt)
+}
+
+# ---- TABLET CONTROL (before the Zoom panels)
+$tc = New-Card $form 'Tablet Control' 0x1F4F1 ([Drawing.Color]::FromArgb(22, 150, 104)) ([Drawing.Color]::FromArgb(12, 112, 80)) 10 534 500 106
+$U.TCCard = $tc
+$U.ScrOn = New-Btn $tc 'Screen ON' 0x2600 'Light' $Thm::Green 12 46 96 48 { Invoke-Tablet 'ScreenOnPath' $null $this { Set-ScreenCheck 'reset' '' } }
+$U.ScrOff = New-Btn $tc 'Screen OFF' 0x1F512 'Light' $Thm::Red 114 46 112 48 {
+    $a = [Windows.Forms.MessageBox]::Show('Turn off and lock the tablet screen?', 'Tablet Control', 4, 32)
+    if ($a -eq 'Yes') { Invoke-Tablet 'ScreenOffPath' $null $this { Set-ScreenCheck 'reset' '' } }
+}
+$U.ShowScreen = New-Btn $tc 'Tablet Screen' 0x1F5A5 'Light' $Thm::Blue 232 46 134 48 { Start-ScrcpyBat $this }
+$U.ScrCheck = New-Btn $tc 'Check Screen' 0x25CF 'Light' $Thm::Gray 378 46 110 48 { Check-Screen $this }
+foreach ($b in @($U.ScrOn, $U.ScrOff, $U.ShowScreen, $U.ScrCheck)) { $b.TextSize = 9; $b.IconSize = 11 }
+$tips.SetToolTip($U.ScrOff, 'Screen OFF + Lock')
+$tips.SetToolTip($U.ScrCheck, 'Reads the screen status once from the tablet (no automatic polling).')
+$tips.SetToolTip($U.ShowScreen, 'Opens the tablet screen on this PC (Scrcpy).')
+
+# ---- TABLET ZOOM
+$tz = New-Card $form 'Tablet Zoom Control' 0x1F4F9 ([Drawing.Color]::FromArgb(26, 120, 230)) ([Drawing.Color]::FromArgb(16, 82, 190)) 10 648 500 106
+$U.TZCard = $tz
+$U.TZToggle = New-Object StageUI.ToggleSwitch
+Place $U.TZToggle 428 7 60 24; $tz.Controls.Add($U.TZToggle)
+$U.TZ = @()
+$U.TZ += New-Btn $tz 'Connect' 0x1F517 'Filled' $Thm::Green 12 44 90 30 {
+    if (-not $script:Cfg.ZoomLink) { $this.Flash($false); Set-Status 'Set the meeting link in Settings > Tablet Zoom.' 'warn'; return }
+    Invoke-Tablet 'TZJoinPath' ([string]$script:Cfg.ZoomLink) $this $null }
+$U.TZ += New-Btn $tz 'Disconnect' 0x1F50C 'Filled' $Thm::Red 108 44 90 30 { Invoke-Tablet 'TZLeavePath' $null $this $null }
+$U.TZ += New-Btn $tz 'Mute' 0x1F507 'Light' $Thm::Red 204 44 90 30 { Invoke-Tablet 'TZMutePath' $null $this $null }
+$U.TZ += New-Btn $tz 'Unmute' 0x1F3A4 'Light' $Thm::Blue 300 44 90 30 { Invoke-Tablet 'TZUnmutePath' $null $this $null }
+$U.TZ += New-Btn $tz 'Audio Off' 0x1F3A7 'Light' $Thm::Red 396 44 92 52 { Invoke-Tablet 'TZAudioOffPath' $null $this $null }
+foreach ($b in $U.TZ) { $b.TextSize = 9; $b.IconSize = 11 }
+
+# ---- PC ZOOM
+$pz = New-Card $form 'PC Zoom Control' 0x1F5A5 ([Drawing.Color]::FromArgb(16, 132, 196)) ([Drawing.Color]::FromArgb(12, 92, 170)) 10 762 500 106
+$U.PZCard = $pz
+$U.PZToggle = New-Object StageUI.ToggleSwitch
+Place $U.PZToggle 428 7 60 24; $pz.Controls.Add($U.PZToggle)
+$U.ZStart = New-Btn $pz 'Join Meeting' 0x1F4F9 'Filled' ([Drawing.Color]::FromArgb(45, 140, 255)) 12 44 64 52 {
+    $link = [string]$script:Cfg.PcZoomLink
+    if (-not $link) { $this.Flash($false); Set-Status 'Set the PC meeting link in Settings > PC Zoom.' 'warn'; return }
+    try { Start-Process (Get-ZoomLaunchUrl $link); $this.Flash($true); Write-Log 'PCZOOM' 'START' $link; $script:Zoom.LastProbe = [DateTime]::MinValue }
+    catch { $this.Flash($false); Set-Status ('Could not open Zoom: ' + $_.Exception.Message) 'error' }
+}
+$U.ZLeave = New-Btn $pz 'Leave' 0x21AA 'Light' $Thm::Blue 81 44 64 52 {
+    if (Send-ZoomKeys ([string]$script:Cfg.HkLeave) $this) { Invoke-ZoomButton '(?i)^leave( meeting)?$' 'Leave Meeting' $this $false }
+}
+$U.ZEnd = New-Btn $pz 'End for All' 0x23F9 'Light' $Thm::Red 150 44 64 52 {
+    $a = [Windows.Forms.MessageBox]::Show('End the meeting for ALL participants?', 'PC Zoom', 4, 48, 256)
+    if ($a -ne 'Yes') { return }
+    if (Send-ZoomKeys ([string]$script:Cfg.HkLeave) $this) { Invoke-ZoomButton '(?i)end (the )?meeting for all|end for all' 'End Meeting for All' $this $false }
+}
+$U.ZMuteAll = New-Btn $pz 'Mute All' 0x1F507 'Light' $Thm::Red 219 44 64 52 {
+    if (Send-ZoomKeys ([string]$script:Cfg.HkMuteAll) $this) {
+        if ($null -eq $script:Zoom.MuteAll) { $script:Zoom.MuteAll = $true } else { $script:Zoom.MuteAll = -not $script:Zoom.MuteAll }
+        Update-ZoomLeds; Write-Log 'PCZOOM' 'MUTEALL' ([string]$script:Zoom.MuteAll)
+    }
+}
+$U.ZHands = New-Btn $pz 'Lower Hands' 0x270B 'Light' $Thm::Orange 288 44 64 52 {
+    Invoke-ZoomButton '(?i)lower all hands' 'Lower All Hands' $this $true
+}
+$U.ZCamera = New-Btn $pz 'Camera' 0x1F4F7 'Light' $Thm::Green 357 44 64 52 {
+    if (Send-ZoomKeys ([string]$script:Cfg.HkCamera) $this) {
+        if ($null -ne $script:Zoom.VideoOn) { $script:Zoom.VideoOn = -not $script:Zoom.VideoOn }
+        Update-ZoomLeds; $script:Zoom.LastProbe = [DateTime]::UtcNow.AddSeconds(-3)
+    }
+}
+$U.ZAudio = New-Btn $pz 'Audio' 0x1F3A4 'Light' $Thm::Red 426 44 62 52 {
+    if (Send-ZoomKeys ([string]$script:Cfg.HkAudio) $this) {
+        if ($null -ne $script:Zoom.Muted) { $script:Zoom.Muted = -not $script:Zoom.Muted }
+        Update-ZoomLeds; $script:Zoom.LastProbe = [DateTime]::UtcNow.AddSeconds(-3)
+    }
+}
+$U.ZRight = New-Btn $pz 'Zoom to Right' 0x27A1 'Light' $Thm::Blue 12 44 92 52 { Invoke-CustomAction 1 $this }
+$U.ZLeft = New-Btn $pz 'Zoom to Left' 0x2B05 'Light' $Thm::Blue 110 44 92 52 { Invoke-CustomAction 2 $this }
+$U.PZ = @($U.ZStart, $U.ZLeave, $U.ZEnd, $U.ZMuteAll, $U.ZHands, $U.ZCamera, $U.ZAudio, $U.ZRight, $U.ZLeft)
+foreach ($b in $U.PZ) { $b.TextSize = 9; $b.IconSize = 11 }
+$tips.SetToolTip($U.ZRight, ('Moves the Zoom window to the right screen: ' + [string]$script:Cfg.CA1Target + "`r`nClick the Zoom window first, then this button."))
+$tips.SetToolTip($U.ZLeft, ('Moves the Zoom window to the left screen: ' + [string]$script:Cfg.CA2Target + "`r`nClick the Zoom window first, then this button."))
+$tips.SetToolTip($U.ZStart, 'Opens the PC meeting link in the Zoom app. LED: green = meeting window found.')
+$tips.SetToolTip($U.ZLeave, 'Alt+Q, then clicks "Leave Meeting".')
+$tips.SetToolTip($U.ZEnd, 'Alt+Q, then clicks "End Meeting for All" (host).')
+$tips.SetToolTip($U.ZMuteAll, 'Alt+M - mute/unmute everyone except host (host only). LED = last command.')
+$tips.SetToolTip($U.ZHands, 'Clicks "Lower All Hands" in the Participants panel (host).')
+$tips.SetToolTip($U.ZCamera, 'Alt+V. LED: green = video on, red = off (read from Zoom when possible).')
+$tips.SetToolTip($U.ZAudio, 'Alt+A. LED: green = unmuted, red = muted (read from Zoom when possible).')
+
+# ---- PC Media Player (local MP3 files; volume controlled by external amplifier)
+function Get-MusicDir {
+    $d = [string]$script:Cfg.MusicDir
+    if (-not $d) { $d = Join-Path $PSScriptRoot 'Music' }
+    return [Environment]::ExpandEnvironmentVariables($d)
+}
+$script:MusicDir = Get-MusicDir
+try { New-Item -ItemType Directory -Force -Path $script:MusicDir -ErrorAction Stop | Out-Null } catch {}
+try { $script:Media = New-Object -ComObject WMPlayer.OCX; $script:Media.settings.autoStart = $false } catch { $script:Media = $null }
+$script:MediaStarted = [DateTime]::MinValue
+$script:MediaIndex = 0
+$script:MediaTracks = @()
+$script:MediaWasPlaying = $false
+$music = New-Card $form 'PC Media Player' 0x266B $Thm::Orange ([Drawing.Color]::FromArgb(195, 91, 14)) 10 876 500 110
+$U.MediaCard = $music
+$U.MediaToggle = New-Object StageUI.ToggleSwitch
+Place $U.MediaToggle 428 7 60 24; $music.Controls.Add($U.MediaToggle)
+$U.MediaToggle.SetSilently([bool]$script:Cfg.ShowMedia)
+$U.MediaStatus = New-Label $music 'No MP3 playing' 14 40 470 24 9 'Regular' $Thm::Muted
+$U.MediaAll = New-Btn $music 'Play All' 0x25B6 'Light' $Thm::Green 12 68 150 30 { Start-Media }
+$U.MediaPause = New-Btn $music 'Pause/Resume' 0x23F8 'Light' $Thm::Orange 170 68 150 30 { Toggle-MediaPause }
+$U.MediaStop = New-Btn $music 'Stop' 0x23F9 'Light' $Thm::Red 328 68 150 30 { Stop-Media }
+$U.MediaButtons = @($U.MediaAll,$U.MediaPause,$U.MediaStop)
+$U.MediaTimer = New-Btn $music '' 0 'Light' $Thm::Orange 338 31 150 20 { Open-Settings 'Media' }
+$U.MediaTimer.TextSize = 8
+$tips.SetToolTip($U.MediaTimer, 'Automatic stop before the meeting (Settings > Media)')
+$script:MediaTitle = ''
+# Title from the MP3 tags (ID3); falls back to the file name without .mp3
+function Get-TrackTitle($track) {
+    $t = ''
+    try { $t = [string]$script:Media.newMedia($track.FullName).getItemInfo('Title') } catch {}
+    if (-not $t -or -not $t.Trim() -or $t -eq $track.BaseName -or $t -eq $track.Name) { return $track.BaseName }
+    return $t.Trim()
+}
+# Play All: every song in random order, round after round, until Stop.
+function Get-ShuffledTracks([string]$notFirst) {
+    $t = @(Get-ChildItem -LiteralPath $script:MusicDir -Filter '*.mp3' -File -ErrorAction SilentlyContinue)
+    if ($t.Count -gt 1) {
+        $t = @($t | Get-Random -Count $t.Count)
+        if ($t[0].FullName -eq $notFirst) { $t = @($t[1..($t.Count - 1)]) + @($t[0]) }
+    }
+    return $t
+}
+function Start-Media {
+    if (-not $script:Media) { $script:UI.MediaStatus.Text = 'Windows Media Player unavailable'; Write-Log 'MEDIA' 'ERROR' 'Windows Media Player COM not available'; return }
+    End-Fade
+    $script:MusicDir = Get-MusicDir
+    $tracks = @(Get-ShuffledTracks '')
+    if (-not $tracks.Count) { $script:UI.MediaStatus.Text = 'No MP3 files - Settings > Media > Open Music Folder'; Write-Log 'MEDIA' 'EMPTY' $script:MusicDir; return }
+    $script:MediaTracks = $tracks; $script:MediaIndex = 0
+    Play-MediaTrack
+    Write-Log 'MEDIA' 'PLAY-ALL' ('Tracks: ' + $tracks.Count)
+}
+function Play-MediaTrack {
+    if ($script:MediaIndex -ge $script:MediaTracks.Count) {
+        $last = ''
+        if ($script:MediaTracks.Count) { $last = $script:MediaTracks[-1].FullName }
+        $script:MediaTracks = @(Get-ShuffledTracks $last); $script:MediaIndex = 0
+        if (-not $script:MediaTracks.Count) { Stop-Media; return }
+    }
+    $track = $script:MediaTracks[$script:MediaIndex]
+    $script:MediaStarted = [DateTime]::UtcNow
+    $script:MediaWasPlaying = $true
+    try { $script:Media.URL = $track.FullName; $script:Media.controls.play(); $script:MediaTitle = Get-TrackTitle $track; $script:UI.MediaStatus.Text = $script:MediaTitle; Write-Log 'MEDIA' 'PLAY' ($script:MediaTitle + '  [' + $track.Name + ']') }
+    catch { $script:UI.MediaStatus.Text = 'Playback error'; Write-Log 'MEDIA' 'ERROR' $_.Exception.Message }
+}
+function Toggle-MediaPause {
+    try {
+        if ($script:Media.playState -eq 3) { $script:Media.controls.pause(); $script:UI.MediaStatus.Text = 'Paused: ' + $script:MediaTitle; Write-Log 'MEDIA' 'PAUSE' '' }
+        elseif ($script:MediaTracks.Count) { $script:Media.controls.play(); $script:MediaStarted = [DateTime]::UtcNow; $script:MediaWasPlaying = $true; $script:UI.MediaStatus.Text = $script:MediaTitle; Write-Log 'MEDIA' 'RESUME' '' }
+    } catch { Write-Log 'MEDIA' 'ERROR' $_.Exception.Message }
+}
+function Stop-Media {
+    try { $script:Media.controls.stop() } catch {}
+    $script:MediaWasPlaying = $false
+    End-Fade
+    $script:UI.MediaStatus.Text = 'Stopped'
+    Write-Log 'MEDIA' 'STOP' ''
+}
+
+# ---- automatic stop before the meeting: 30 s fade out + countdown popup
+$script:FadeSeconds = 30
+$script:FadeDue = $null; $script:FadeVolume = 100; $script:SkipDue = $null; $script:Popup = $null
+# Next stop time of today, or $null.
+function Get-NextStop {
+    if (-not $script:Cfg.AutoStopEnabled) { return $null }
+    $now = Get-Date; $best = $null
+    $today = [string]$now.DayOfWeek
+    $weekend = ($today -eq 'Saturday' -or $today -eq 'Sunday')
+    foreach ($kind in @('Midweek', 'Weekend')) {
+        $day = [string]$script:Cfg[$kind + 'Day']
+        if ($day -eq 'Monday - Friday') { $match = -not $weekend }
+        elseif ($day -eq 'Saturday - Sunday') { $match = $weekend }
+        else { $match = ($day -eq $today) }
+        if (-not $match) { continue }
+        if (([string]$script:Cfg[$kind + 'Time']) -notmatch '^\s*([01]?\d|2[0-3])[:.]([0-5]\d)\s*$') { continue }
+        $due = $now.Date.AddHours([int]$Matches[1]).AddMinutes([int]$Matches[2])
+        if ($due -gt $now -and ($null -eq $best -or $due -lt $best)) { $best = $due }
+    }
+    return $best
+}
+function Update-AutoStopChip {
+    $u = $script:UI
+    if (-not $u.MediaTimer) { return }
+    $due = Get-NextStop
+    $show = ($null -ne $due -and $u.MediaToggle.Checked)
+    if ($show) {
+        if ($due -eq $script:SkipDue) { $u.MediaTimer.Text = 'Auto stop off today' }
+        else {
+            $left = [int][Math]::Ceiling(($due - (Get-Date)).TotalSeconds)
+            $u.MediaTimer.Text = 'Stop ' + $due.ToString('HH:mm') + '  -  ' + (Format-Elapsed $left)
+        }
+    }
+    $u.MediaTimer.Visible = $show
+    $u.MediaStatus.Width = P $(if ($show) { 320 } else { 472 })
+}
+function Close-Countdown {
+    if ($script:Popup -and -not $script:Popup.IsDisposed) { $script:Popup.Hide() }
+}
+# Ends a running fade and puts the volume back.
+function End-Fade {
+    if ($null -ne $script:FadeDue) {
+        $script:FadeDue = $null
+        try { $script:Media.settings.volume = $script:FadeVolume } catch {}
+    }
+    Close-Countdown
+}
+function Show-Countdown {
+    if ($script:Popup -and -not $script:Popup.IsDisposed) { $script:Popup.Show(); return }
+    $p = New-Object StageUI.PopupForm
+    $p.Text = 'Meeting starts soon'
+    $p.FormBorderStyle = 'FixedToolWindow'; $p.ControlBox = $false; $p.ShowInTaskbar = $false; $p.TopMost = $true
+    $p.ClientSize = New-Object Drawing.Size((P 320), (P 172))
+    $p.StartPosition = 'Manual'
+    $area = [Windows.Forms.Screen]::FromControl($script:Form).WorkingArea
+    $p.Location = New-Object Drawing.Point(($area.Left + [int](($area.Width - $p.Width) / 2)), ($area.Top + [int](($area.Height - $p.Height) / 2)))
+    $null = New-Label $p 'Music stops in' 0 8 320 24 12 'Bold' $null 'MiddleCenter'
+    $script:PopupCount = New-Label $p '30' 0 34 320 72 44 'Bold' $Thm::Orange 'MiddleCenter'
+    $null = New-Btn $p 'Keep playing' 0x25B6 'Light' $Thm::Green 12 118 144 40 { $script:SkipDue = $script:FadeDue; Write-Log 'MEDIA' 'AUTOSTOP-CANCELLED' ''; End-Fade }
+    $null = New-Btn $p 'Stop now' 0x23F9 'Filled' $Thm::Red 164 118 144 40 { $script:SkipDue = $script:FadeDue; Stop-Media }
+    $script:Popup = $p
+    $p.Show()
+}
+function Step-AutoStop {
+    if ($null -eq $script:FadeDue) {
+        if (-not $script:MediaWasPlaying) { return }
+        $due = Get-NextStop
+        if ($null -eq $due -or $due -eq $script:SkipDue -or ($due - (Get-Date)).TotalSeconds -gt $script:FadeSeconds) { return }
+        $script:FadeDue = $due
+        try { $script:FadeVolume = [int]$script:Media.settings.volume } catch { $script:FadeVolume = 100 }
+        Write-Log 'MEDIA' 'FADE-OUT' ('Stop at ' + $due.ToString('HH:mm'))
+        Show-Countdown
+    }
+    $left = ($script:FadeDue - (Get-Date)).TotalSeconds
+    if ($left -le 0) { Stop-Media; Write-Log 'MEDIA' 'AUTOSTOP' ''; Set-Status 'Music stopped automatically for the meeting.' 'ok'; return }
+    try { $script:Media.settings.volume = [int][Math]::Ceiling($script:FadeVolume * [Math]::Min(1.0, $left / $script:FadeSeconds)) } catch {}
+    if ($script:Popup) { $script:PopupCount.Text = [string][int][Math]::Ceiling($left) }
+}
+$script:FadeTimer = New-Object Windows.Forms.Timer
+$script:FadeTimer.Interval = 250
+$script:FadeTimer.Add_Tick({ Step-AutoStop })
+$U.MediaToggle.Add_CheckedChanged({ $script:Cfg.ShowMedia = $script:UI.MediaToggle.Checked; Save-Settings; Update-MainLayout })
+
+# Collapsible sections: OFF hides controls, not the underlying MacroDroid stopwatch.
+$script:SectionToggles = @{}
+foreach ($entry in @(@('Stopwatch',$U.SwCard,'ShowStopwatch'),@('Messages',$U.MsgCard,'ShowMessages'),@('Tablet',$U.TCCard,'ShowTablet'))) {
+    $toggle = New-Object StageUI.ToggleSwitch
+    Place $toggle 428 7 60 24
+    $entry[1].Controls.Add($toggle)
+    $toggle.SetSilently([bool]$script:Cfg[$entry[2]])
+    $toggle.Add_CheckedChanged({ $script:Cfg[[string]$this.Tag] = [bool]$this.Checked; Save-Settings; Update-MainLayout; Write-Log 'SETTINGS' ([string]$this.Tag) ([string]$this.Checked) })
+    $toggle.Tag = $entry[2]
+    $script:SectionToggles[$entry[0]] = $toggle
+}
+
+# ---- CUSTOM ACTIONS (CA1/CA2 = PC Zoom right/left, CA3-CA5 = the 3 custom buttons)
+$ca = New-Card $form 'Custom Actions' 0x2328 ([Drawing.Color]::FromArgb(92, 100, 116)) ([Drawing.Color]::FromArgb(56, 62, 76)) 10 900 500 146
+$U.CACard = $ca
+$caToggle = New-Object StageUI.ToggleSwitch
+$caToggle.SetBounds((P 428), (P 3), (P 60), (P 24)); $ca.Controls.Add($caToggle)
+$caToggle.SetSilently([bool]$script:Cfg.ShowCustom)
+$caToggle.Tag = 'ShowCustom'
+$caToggle.Add_CheckedChanged({ $script:Cfg[[string]$this.Tag] = [bool]$this.Checked; Save-Settings; Update-MainLayout; Write-Log 'SETTINGS' ([string]$this.Tag) ([string]$this.Checked) })
+$script:SectionToggles['Custom'] = $caToggle
+$U.CA = @()
+for ($i = 0; $i -lt 5; $i++) {
+    $cx = $(if ($i % 2 -eq 0) { 12 } else { 254 }); $cy = 36 + [int][Math]::Floor($i / 2) * 36
+    $cb = New-Btn $ca ('Custom Action ' + ($i + 1)) 0x25B6 'Light' ([Drawing.Color]::FromArgb(70, 80, 100)) $cx $cy 234 32 { Invoke-CustomAction ([int]$this.Payload) $this }
+    $cb.Payload = [string]($i + 1); $cb.TextSize = 9; $cb.IconSize = 11
+    $U.CA += $cb
+}
+$U.CAAdd = New-Btn $ca 'Add Custom Action' 0x2795 'Light' ([Drawing.Color]::FromArgb(70, 80, 100)) 12 31 476 30 { Open-Settings 'Custom' }
+$U.CAAdd.TextSize = 9; $U.CAAdd.IconSize = 11
+# Remember the last window that was active before the dashboard (used by "Keys" actions)
+$script:FocusTimer = New-Object Windows.Forms.Timer
+$script:FocusTimer.Interval = 200
+$script:FocusTimer.Add_Tick({ try { [StageUI.WinKeys]::Track() } catch {} })
+function Update-CustomButtons {
+    for ($i = 1; $i -le 5; $i++) {
+        $b = $script:UI.CA[$i - 1]; $p = 'CA' + $i
+        $lbl = [string]$script:Cfg[$p + 'Label']; if (-not $lbl) { $lbl = 'Custom Action ' + [Math]::Max(1, $i - 2) }
+        $b.Text = $lbl
+        $ic = switch ([string]$script:Cfg[$p + 'Type']) { 'Keys' { 0x2328 } 'URL' { 0x1F310 } 'Folder' { 0x1F4C2 } 'Script' { 0x1F4DC } default { 0x25B6 } }
+        $b.Icon = G $ic
+        $b.Enabled = ([bool]$script:Cfg[$p + 'Enabled'] -and [bool]$script:Cfg[$p + 'Target'])
+        $tip = $lbl + "`r`n" + [string]$script:Cfg[$p + 'Type'] + ': ' + [string]$script:Cfg[$p + 'Target']
+        if ([string]$script:Cfg[$p + 'Type'] -eq 'Keys') { $tip += "`r`nClick the " + $(if ($script:Cfg[$p + 'Args']) { [string]$script:Cfg[$p + 'Args'] } else { 'target' }) + ' window first, then this button.' }
+        if (-not $b.Enabled) { $tip = $lbl + "`r`nNot configured - Settings > Custom Actions" }
+        $script:Tips.SetToolTip($b, $tip)
+    }
+}
+function Invoke-CustomAction([int]$n, $btn) {
+    $p = 'CA' + $n
+    $label = [string]$script:Cfg[$p + 'Label']; $type = [string]$script:Cfg[$p + 'Type']
+    $target = [Environment]::ExpandEnvironmentVariables([string]$script:Cfg[$p + 'Target'])
+    $arg = [string]$script:Cfg[$p + 'Args']; $dir = [Environment]::ExpandEnvironmentVariables([string]$script:Cfg[$p + 'Dir'])
+    $fail = { param($m) $btn.Flash($false); Set-Status ($label + ': ' + $m) 'error'; Write-Log 'CUSTOM' 'ERROR' ($label + ' - ' + $m) }
+    if (-not $script:Cfg[$p + 'Enabled'] -or -not $target) { & $fail 'not configured (Settings > Custom Actions / PC Zoom)'; return }
+    try {
+        switch ($type) {
+            'Keys' {
+                $pn = [StageUI.WinKeys]::LastProcessName()
+                if (-not $pn) { & $fail 'click the window you want to move first, then this button.'; return }
+                if ($arg -and $pn -notlike ('*' + $arg + '*')) { & $fail ('the last active window is "' + $pn + '", not ' + $arg + '. Click the ' + $arg + ' window first.'); return }
+                if (-not [StageUI.WinKeys]::ActivateLast()) { & $fail 'could not activate the target window.'; return }
+                Start-Sleep -Milliseconds 150
+                if (-not [StageUI.WinKeys]::SendCombo($target)) { & $fail ('invalid key combination: ' + $target); return }
+            }
+            'URL' { Start-Process $target | Out-Null }
+            'Folder' { if (-not (Test-Path -LiteralPath $target -PathType Container)) { & $fail ('folder not found: ' + $target); return }; Start-Process explorer.exe ('"' + $target + '"') | Out-Null }
+            'Script' {
+                if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { & $fail ('not found: ' + $target); return }
+                if ([Windows.Forms.MessageBox]::Show(('Run this script?' + "`r`n`r`n" + $target), $label, 4, 32) -ne 'Yes') { return }
+                $wd = $(if ($dir) { $dir } else { Split-Path $target -Parent })
+                $ext = [IO.Path]::GetExtension($target).ToLowerInvariant()
+                if ($ext -eq '.ps1') { $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Quote-Arg $target)); if ($arg) { $a += $arg }; Start-Process -FilePath (Get-PowerShellExe) -ArgumentList $a -WorkingDirectory $wd | Out-Null }
+                else { Start-Process -FilePath $env:ComSpec -ArgumentList ('/c ""' + $target + '" ' + $arg + '"') -WorkingDirectory $wd | Out-Null }
+            }
+            default {
+                if (-not (Test-Path -LiteralPath $target)) { & $fail ('not found: ' + $target); return }
+                $wd = $(if ($dir) { $dir } else { Split-Path $target -Parent })
+                if ($arg) { Start-Process -FilePath $target -ArgumentList $arg -WorkingDirectory $wd | Out-Null } else { Start-Process -FilePath $target -WorkingDirectory $wd | Out-Null }
+            }
+        }
+        $btn.Flash($true); Set-Status ($label + ' - done') 'ok'; Write-Log 'CUSTOM' 'OK' ($label + ' [' + $type + '] ' + $target)
+    } catch { & $fail $_.Exception.Message }
+}
+
+# ---- status bar
+$script:StatusLabel = New-Label $form 'Ready' 14 876 492 22 9 'Regular' $Thm::Muted
+
+# ---- Settings right-click menu
+$advancedMenu = New-Object Windows.Forms.ContextMenuStrip
+$null = $advancedMenu.Items.Add('Admin Settings', $null, { Open-Settings 'Advanced' })
+$null = $advancedMenu.Items.Add('Backup && Restore', $null, { Open-Settings 'Backup' })
+$null = $advancedMenu.Items.Add('Media (Music Folder)', $null, { Open-Settings 'Media' })
+$null = $advancedMenu.Items.Add('System Information', $null, { Show-SystemInfo })
+$U.CustomItem = $advancedMenu.Items.Add('Run custom action', $null, { Start-Custom $script:UI.Gear })
+$U.Gear.Add_MouseUp({ if ($_.Button -eq [Windows.Forms.MouseButtons]::Right) { $advancedMenu.Show($script:UI.Gear, 0, $script:UI.Gear.Height) } })
+
+# ---- layout: only enabled features are shown; a section with no enabled feature is hidden
+function Test-Feature([string]$Key) { [bool]$script:Cfg[($Key + 'Visible')] }
+# Places the buttons that are on, side by side, using the full card width.
+function Set-Row([object[]]$Items, [int]$y, [int]$h) {
+    if (-not $Items.Count) { return }
+    $gap = 6; $sum = 0
+    foreach ($it in $Items) { $sum += $it[1] }
+    $avail = 476 - $gap * ($Items.Count - 1); $x = 12.0
+    foreach ($it in $Items) {
+        $w = $avail * $it[1] / $sum
+        Place $it[0] ([int][Math]::Round($x)) $y ([int][Math]::Round($w)) $h
+        $it[0].Visible = $true
+        $x += $w + $gap
+    }
+}
+# Buttons of equal width, wrapped to as many rows as needed. Returns the new y.
+function Set-Flow([object[]]$Buttons, [int]$y, [int]$maxPerRow) {
+    $n = $Buttons.Count
+    if (-not $n) { return $y }
+    $rows = [int][Math]::Ceiling($n / $maxPerRow); $per = [int][Math]::Ceiling($n / $rows)
+    for ($r = 0; $r -lt $rows; $r++) {
+        $items = @()
+        for ($i = $r * $per; $i -lt [Math]::Min($n, ($r + 1) * $per); $i++) { $items += ,@($Buttons[$i], 1) }
+        Set-Row $items $y 30
+        $y += 33
+    }
+    return $y
+}
+# Each function returns the list of rows of a section: empty list = nothing enabled.
+function Get-SectionParts([string]$Name) {
+    $u = $script:UI
+    $pick = { param($pairs) @($pairs | Where-Object { Test-Feature $_[1] } | ForEach-Object { $_[0] }) }
+    switch ($Name) {
+        'Stopwatch' { return @{ Clock = (Test-Feature 'SWClock'); Buttons = @(& $pick @(@($u.SwStart,'SWStart'), @($u.SwPause,'SWPause'), @($u.SwReset,'SWReset'))) } }
+        'Messages' { return @{ Quick = @(& $pick @(@($u.Quick[0],'MSGQ1'), @($u.Quick[1],'MSGQ2'), @($u.Quick[2],'MSGQ3'))); Send = (Test-Feature 'MSGSend'); Hide = (Test-Feature 'MSGHide'); Sched = (Test-Feature 'MSGScheduled'); Edit = (Test-Feature 'MSGEdit') } }
+        'Tablet' { return @{ Buttons = @(& $pick @(@($u.ScrOn,'TCOn'), @($u.ScrOff,'TCOff'), @($u.ShowScreen,'TCShow'), @($u.ScrCheck,'TCCheck'))) } }
+        'TabletZoom' { return @{ Buttons = @(& $pick @(@($u.TZ[0],'TZConnect'), @($u.TZ[1],'TZDisconnect'), @($u.TZ[2],'TZMute'), @($u.TZ[3],'TZUnmute'), @($u.TZ[4],'TZAudioOff'))) } }
+        'PcZoom' { return @{ Buttons = @(& $pick @(@($u.ZStart,'PZStart'), @($u.ZRight,'PZRight'), @($u.ZLeft,'PZLeft'), @($u.ZLeave,'PZLeave'), @($u.ZEnd,'PZEnd'), @($u.ZMuteAll,'PZMuteAll'), @($u.ZHands,'PZHands'), @($u.ZCamera,'PZCamera'), @($u.ZAudio,'PZAudio'))) } }
+        'Media' { return @{ Buttons = @(& $pick @(@($u.MediaAll,'MPPlay'), @($u.MediaPause,'MPPause'), @($u.MediaStop,'MPStop'))) } }
+        'Custom' { return @{ Buttons = @(3..5 | Where-Object { $script:Cfg['CA' + $_ + 'Enabled'] -and $script:Cfg['CA' + $_ + 'Target'] } | ForEach-Object { $u.CA[$_ - 1] }) } }
+    }
+}
+# Positions the controls of one open section and returns the card height.
+function Set-SectionContent([string]$Name, $parts) {
+    $u = $script:UI
+    $y = 31
+    switch ($Name) {
+        'Stopwatch' {
+            if ($parts.Clock) {
+                Place $u.Clock 12 $y 196 36; Place $u.SwPill 216 ($y + 2) 222 32; Place $u.SwRefresh 446 ($y + 1) 42 34
+                foreach ($c in @($u.Clock, $u.SwPill, $u.SwRefresh)) { $c.Visible = $true }
+                $y += 39
+            }
+            $y = Set-Flow $parts.Buttons $y 3
+        }
+        'Messages' {
+            if ($parts.Send -or $parts.Sched) {
+                Place $u.Msg 12 $y 208 26; Place $u.Timed 226 $y 64 26; Place $u.Until 292 $y 118 26; Place $u.Secs 414 ($y + 1) 74 24
+                foreach ($c in @($u.Msg, $u.Timed, $u.Until, $u.Secs)) { $c.Visible = $true }
+                $y += 30
+                $y = Set-Flow $parts.Quick $y 3
+            }
+            $items = @()
+            if ($parts.Send) { $items += ,@($u.Send, 130) }
+            if ($parts.Hide) { $items += ,@($u.Hide, 130) }
+            if ($parts.Sched) { $items += ,@($u.ScheduleOpen, 120) }
+            if ($parts.Edit) { $items += ,@($u.EditQuick, 80) }
+            if ($items.Count) { Set-Row $items $y 30; $y += 33 }
+        }
+        'Media' {
+            Place $u.MediaStatus 14 ($y + 1) 320 18; $u.MediaStatus.Visible = $true
+            Place $u.MediaTimer 338 $y 150 22
+            Update-AutoStopChip
+            $y = Set-Flow $parts.Buttons ($y + 24) 3
+        }
+        'Tablet' { $y = Set-Flow $parts.Buttons $y 4 }
+        'Custom' { if ($parts.Buttons.Count) { $y = Set-Flow $parts.Buttons $y 3 } else { $y = Set-Flow @($u.CAAdd) $y 1 } }
+        'PcZoom' { $y = Set-Flow $parts.Buttons $y 4 }
+        default { $y = Set-Flow $parts.Buttons $y 5 }
+    }
+    return ($y + 6)
+}
+function Test-SectionHasContent([string]$Name, $parts) {
+    switch ($Name) {
+        'Stopwatch' { return ($parts.Clock -or $parts.Buttons.Count) }
+        'Messages' { return ($parts.Send -or $parts.Hide -or $parts.Sched -or $parts.Edit) }
+        'Custom' { return $true }
+        default { return ($parts.Buttons.Count -gt 0) }
+    }
+}
+function Update-MainLayout {
+    $f = $script:Form
+    $f.SuspendLayout()
+    try {
+        $f.AutoScrollPosition = New-Object Drawing.Point(0, 0)
+        $top = 84
+        foreach ($entry in @(
+            @('Stopwatch', $script:UI.SwCard, $script:SectionToggles['Stopwatch']),
+            @('Messages', $script:UI.MsgCard, $script:SectionToggles['Messages']),
+            @('Tablet', $script:UI.TCCard, $script:SectionToggles['Tablet']),
+            @('TabletZoom', $script:UI.TZCard, $script:UI.TZToggle),
+            @('PcZoom', $script:UI.PZCard, $script:UI.PZToggle),
+            @('Media', $script:UI.MediaCard, $script:UI.MediaToggle),
+            @('Custom', $script:UI.CACard, $script:SectionToggles['Custom']))) {
+            $name = $entry[0]; $card = $entry[1]; $toggle = $entry[2]
+            $parts = Get-SectionParts $name
+            if (-not (Test-SectionHasContent $name $parts)) { $card.Visible = $false; continue }
+            $card.Visible = $true
+            $card.HeaderHeight = 26
+            foreach ($child in @($card.Controls)) { if ($child -ne $toggle) { $child.Visible = $false } }
+            Place $toggle 428 3 56 20
+            $height = 31
+            if ($toggle.Checked) { $height = Set-SectionContent $name $parts }
+            Place $card 10 $top 500 $height
+            $top += $height + 3
+        }
+        Place $script:StatusLabel 14 $top 492 20
+        $need = P ($top + 23)
+        $area = [Windows.Forms.Screen]::FromControl($f).WorkingArea
+        $max = $area.Height - (P 40)
+        if ($need -le $max) {
+            $f.AutoScroll = $false
+            $f.ClientSize = New-Object Drawing.Size((P 520), $need)
+        } else {
+            $f.AutoScroll = $true
+            $f.AutoScrollMinSize = New-Object Drawing.Size(0, $need)
+            $f.ClientSize = New-Object Drawing.Size(((P 520) + [Windows.Forms.SystemInformation]::VerticalScrollBarWidth), $max)
+        }
+        if ($f.Visible -and $f.Bottom -gt $area.Bottom) { $f.Top = [Math]::Max($area.Top, $area.Bottom - $f.Height) }
+    } finally { $f.ResumeLayout() }
+}
+function Apply-Settings {
+    $u = $script:UI
+    for ($i = 0; $i -lt 3; $i++) {
+        $full = ([string]$script:Cfg.Presets[$i]).Replace("`r", ' ').Replace("`n", ' ')
+        $t = $full
+        if (-not $t) { $t = '(empty)' }
+        if ($t.Length -gt 40) { $t = $t.Substring(0, 38) + '...' }
+        $u.Quick[$i].Text = $t
+        $script:Tips.SetToolTip($u.Quick[$i], $(if ($full) { $full } else { 'Empty - edit in Settings > Messages' }))
+    }
+    Update-CustomButtons
+    foreach ($pair in @(@($u.SwCard,'TitleStopwatch'), @($u.MsgCard,'TitleMessages'), @($u.TCCard,'TitleTablet'), @($u.TZCard,'TitleTabletZoom'), @($u.PZCard,'TitlePcZoom'), @($u.MediaCard,'TitleMedia'), @($u.CACard,'TitleCustom'))) { $pair[0].Title = Get-Name $pair[1] }
+    foreach ($pair in @(@($u.SwStart,'SWStartName'), @($u.SwPause,'SWPauseName'), @($u.SwReset,'SWResetName'), @($u.Send,'MSGSendName'), @($u.Hide,'MSGHideName'), @($u.EditQuick,'MSGEditName'),
+        @($u.ScrOn,'TCOnName'), @($u.ScrOff,'TCOffName'), @($u.ShowScreen,'TCShowName'), @($u.TZ[0],'TZConnectName'), @($u.TZ[1],'TZDisconnectName'), @($u.TZ[2],'TZMuteName'), @($u.TZ[3],'TZUnmuteName'), @($u.TZ[4],'TZAudioOffName'),
+        @($u.ZStart,'PZStartName'), @($u.ZRight,'PZRightName'), @($u.ZLeft,'PZLeftName'), @($u.ZLeave,'PZLeaveName'), @($u.ZEnd,'PZEndName'), @($u.ZMuteAll,'PZMuteAllName'), @($u.ZHands,'PZHandsName'), @($u.ZCamera,'PZCameraName'), @($u.ZAudio,'PZAudioName'),
+        @($u.MediaAll,'MPPlayName'), @($u.MediaPause,'MPPauseName'), @($u.MediaStop,'MPStopName'))) { $pair[0].Text = Get-Name $pair[1] }
+    Refresh-Schedules
+    if ($u.ScrCheck.BaseColor -eq $Thm::Gray -and -not $script:ScreenCheckBusy) { Set-ScreenCheck 'reset' '' }
+    foreach ($k in @('Stopwatch','Messages','Tablet','Custom')) { if ($script:SectionToggles -and $script:SectionToggles[$k]) { $script:SectionToggles[$k].SetSilently([bool]$script:Cfg['Show' + $k]) } }
+    if ($u.MediaToggle) { $u.MediaToggle.SetSilently([bool]$script:Cfg.ShowMedia) }
+    $script:MusicDir = Get-MusicDir
+    $u.TZToggle.SetSilently([bool]$script:Cfg.TabletZoomEnabled); $u.TZCard.Dimmed = $false
+    foreach ($b in $u.TZ) { $b.Enabled = $true }
+    $u.PZToggle.SetSilently([bool]$script:Cfg.PcZoomEnabled); $u.PZCard.Dimmed = $false
+    foreach ($b in $u.PZ) { $b.Enabled = $true }
+    $u.CustomItem.Visible = $false
+    $u.CustomItem.Text = 'Run: ' + $(if ($script:Cfg.CustomLabel) { [string]$script:Cfg.CustomLabel } else { 'Custom action' })
+    $script:Clock.Interval = 1000
+    Update-ZoomLeds
+    Update-MainLayout
+}
+$U.TZToggle.Add_CheckedChanged({ $script:Cfg.TabletZoomEnabled = $script:UI.TZToggle.Checked; Save-Settings; Apply-Settings; Write-Log 'SETTINGS' 'TABLETZOOM' ([string]$script:Cfg.TabletZoomEnabled) })
+$U.PZToggle.Add_CheckedChanged({ $script:Cfg.PcZoomEnabled = $script:UI.PZToggle.Checked; Save-Settings; Apply-Settings; Write-Log 'SETTINGS' 'PCZOOM' ([string]$script:Cfg.PcZoomEnabled) })
+
+
+# ================================================================ ACTIONS
+function Update-ScrcpyLauncher {
+    $h = $(if ($script:Cfg.ScrcpyUseMainAddress) { [string]$script:Cfg.Host } else { [string]$script:Cfg.AdbAddress })
+    try {
+        $r = Sync-ScrcpyLauncher ([string]$script:Cfg.ScrcpyDir) (Join-Path $script:Tools 'ScrCpy.template.bat') $h.Trim() ([string]$script:Cfg.ConnectPort).Trim()
+    } catch { $r = 'ERROR ' + $_.Exception.Message }
+    if ($r -ne 'OK') { Write-Log 'SCRCPY' 'SYNC' $r }
+    return $r
+}
+function Start-ScrcpyBat($btn) {
+    $sync = Update-ScrcpyLauncher
+    $dir = [string]$script:Cfg.ScrcpyDir
+    $bat = Join-Path $dir 'ScrCpy.bat'
+    if (-not (Test-Path -LiteralPath $bat)) {
+        $btn.Flash($false); Set-Status ('ScrCpy.bat not found in ' + $dir + ' - install it in Settings > Scrcpy.') 'error'; return
+    }
+    try {
+        Start-Process -FilePath $env:ComSpec -ArgumentList ('/c "' + $bat + '"') -WorkingDirectory $dir | Out-Null
+        $btn.Flash($true); Write-Log 'SCRCPY' 'START' $bat
+        if ($sync -eq 'OK' -or $sync -like 'REPLACED*') { Set-Status 'Starting tablet screen (Scrcpy)...' 'ok' }
+        else { Set-Status ('Starting Scrcpy, but saved settings were NOT applied: ' + $sync) 'warn' }
+    } catch { $btn.Flash($false); Set-Status ('Scrcpy: ' + $_.Exception.Message) 'error' }
+}
+function Start-Custom($btn) {
+    $path = [string]$script:Cfg.CustomPath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $btn.Flash($false); Set-Status ('Not found: ' + $path) 'error'; return }
+    try {
+        $ext = [IO.Path]::GetExtension($path).ToLowerInvariant()
+        $wd = Split-Path $path -Parent
+        switch ($ext) {
+            '.ps1' { Start-Process -FilePath (Get-PowerShellExe) -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Quote-Arg $path)) -WorkingDirectory $wd | Out-Null }
+            '.bat' { Start-Process -FilePath $env:ComSpec -ArgumentList ('/c "' + $path + '"') -WorkingDirectory $wd | Out-Null }
+            '.cmd' { Start-Process -FilePath $env:ComSpec -ArgumentList ('/c "' + $path + '"') -WorkingDirectory $wd | Out-Null }
+            default { Start-Process -FilePath $path -WorkingDirectory $wd | Out-Null }
+        }
+        $btn.Flash($true); Write-Log 'CUSTOM' 'START' $path
+    } catch { $btn.Flash($false); Set-Status $_.Exception.Message 'error' }
+}
+function Test-Tablet($btn, $label) {
+    Set-Status ('Testing ' + $script:Cfg.Host + ':' + $script:Cfg.Port + ' ...')
+    Set-TestResult 'testing' ''
+    if ($label) { $label.Text = 'Testing...'; $label.ForeColor = $Thm::Orange }
+    Start-Bg $script:TcpCode @([string]$script:Cfg.Host, [int]$script:Cfg.Port, (Get-Url 'StopwatchStatusPath'), [int]$script:Cfg.Timeout) {
+        param($r, $ctx)
+        $state = 'fail'; $line = ''; $sub = ''
+        if ($r -and $r.Tcp -and $r.Http -and $r.Http.Ok) {
+            $state = 'ok'; $sub = 'HTTP ' + $r.Http.Code + '  ' + $r.Http.Ms + ' ms'
+            $line = 'Succeeded - MacroDroid answered HTTP ' + $r.Http.Code + ' in ' + $r.Http.Ms + ' ms'
+            Set-Status ('Tablet OK - TCP ' + $r.TcpMs + ' ms, MacroDroid HTTP ' + $r.Http.Code + ' in ' + $r.Http.Ms + ' ms') 'ok'
+            $script:LastSuccess = Get-Date; Set-Connection 'ok' ''
+        } elseif ($r -and $r.Tcp) {
+            $state = 'warn'; $e = 'no reply'; if ($r.Http) { $e = $r.Http.Error; if ($r.Http.Code) { $e = 'HTTP ' + $r.Http.Code } }
+            if (-not $e) { $e = 'no reply' }
+            $sub = $e
+            $line = 'Failed - port open, but MacroDroid did not answer ' + $script:Cfg.StopwatchStatusPath + ' (' + $e + ')'
+            Set-Status ('Port open, but MacroDroid did not answer ' + $script:Cfg.StopwatchStatusPath + ': ' + $e) 'warn'
+        } else {
+            $e = 'timeout'; if ($r -and $r.Error) { $e = $r.Error }
+            $sub = 'unreachable'
+            $line = 'Failed - tablet unreachable (' + $e + ')'
+            Set-Status ('Tablet unreachable (' + $e + '). Check Wi-Fi / hostname / MacroDroid HTTP server.') 'error'
+        }
+        Set-TestResult $state $sub
+        if ($ctx.Btn) { if ($state -eq 'ok') { $ctx.Btn.Flash($true) } elseif ($state -eq 'warn') { $ctx.Btn.FlashWith($Thm::Orange) } else { $ctx.Btn.Flash($false) } }
+        if ($ctx.Label) { try { $ctx.Label.Text = $line; $ctx.Label.ForeColor = $(if ($state -eq 'ok') { $Thm::Green } else { $Thm::Red }) } catch {} }
+        Write-Log 'TEST' $(if ($state -eq 'ok') { 'OK' } elseif ($state -eq 'warn') { 'TCP-ONLY' } else { 'FAIL' }) $line
+    } @{ Btn = $btn; Label = $label }
+}
+function Show-About {
+    $m = 'Meeting Dashboard v' + $script:StageVersion + "`r`n`r`n" +
+        'Profile: ' + $script:Scope + "`r`n" +
+        'Program: ' + $PSScriptRoot + "`r`n" +
+        'Settings & logs: ' + $script:DataDir + "`r`n" +
+        'Tablet: http://' + $script:Cfg.Host + ':' + $script:Cfg.Port + "`r`n" +
+        'Scrcpy folder: ' + $script:Cfg.ScrcpyDir
+    [Windows.Forms.MessageBox]::Show($m, 'About', 0, 64) | Out-Null
+}
+
+# ---------------------------------------------------------------- Logs viewer
+function Open-Logs {
+    $d = New-Object StageUI.StageForm
+    $d.Text = 'Meeting Dashboard - Logs'
+    $d.ClientSize = New-Object Drawing.Size((P 900), (P 540))
+    $d.StartPosition = 'CenterParent'
+    if ($script:Form.Icon) { $d.Icon = $script:Form.Icon }
+    $card = New-Card $d 'Activity log' 0x1F4CB $Thm::Blue ([Drawing.Color]::FromArgb(20, 84, 196)) 10 10 880 470
+    $grid = New-Object Windows.Forms.DataGridView
+    $grid.ReadOnly = $true; $grid.AllowUserToAddRows = $false; $grid.RowHeadersVisible = $false
+    $grid.SelectionMode = 'FullRowSelect'; $grid.AutoSizeColumnsMode = 'Fill'; $grid.BorderStyle = 'None'
+    $grid.BackgroundColor = [Drawing.Color]::White
+    $grid.AlternatingRowsDefaultCellStyle.BackColor = [Drawing.Color]::FromArgb(243, 247, 253)
+    $grid.ColumnHeadersDefaultCellStyle.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Bold)
+    $grid.EnableHeadersVisualStyles = $false
+    Place $grid 12 44 852 414
+    $card.Controls.Add($grid)
+    $load = {
+        $tb = New-Object Data.DataTable
+        foreach ($n in @('Time', 'Action', 'Result', 'Details')) { [void]$tb.Columns.Add($n) }
+        $dir = [Environment]::ExpandEnvironmentVariables([string]$script:Cfg.LogDir)
+        if (Test-Path -LiteralPath $dir) {
+            $rows = @()
+            foreach ($f in (Get-ChildItem -LiteralPath $dir -Filter 'stage-*.csv' | Sort-Object Name -Descending | Select-Object -First 7)) {
+                try { $rows += @(Import-Csv -LiteralPath $f.FullName -Encoding UTF8) } catch {}
+            }
+            foreach ($r in ($rows | Sort-Object Time -Descending | Select-Object -First 2000)) { [void]$tb.Rows.Add($r.Time, $r.Action, $r.Result, $r.Details) }
+        }
+        $grid.DataSource = $tb
+        if ($grid.Columns.Count -ge 4) { $grid.Columns[0].FillWeight = 22; $grid.Columns[1].FillWeight = 22; $grid.Columns[2].FillWeight = 12; $grid.Columns[3].FillWeight = 60 }
+    }
+    $null = New-Btn $d 'Refresh' 0x1F504 'Filled' $Thm::Blue 12 488 130 40 $load
+    $null = New-Btn $d 'Open folder' 0x1F4C2 'Light' $Thm::Blue 150 488 150 40 {
+        $dir = [Environment]::ExpandEnvironmentVariables([string]$script:Cfg.LogDir)
+        if (Test-Path -LiteralPath $dir) { Start-Process explorer.exe $dir }
+    }
+    $null = New-Btn $d 'Close' 0x2716 'Light' $Thm::Red 760 488 128 40 { $this.FindForm().Close() }
+    & $load
+    [void]$d.ShowDialog($script:Form)
+    $d.Dispose()
+}
+
+# ================================================================ SETTINGS
+function Get-AdminHash([string]$Password, [byte[]]$Salt) {
+    $k = New-Object Security.Cryptography.Rfc2898DeriveBytes($Password, $Salt, 100000)
+    [Convert]::ToBase64String($k.GetBytes(32))
+}
+function Read-AdminPassword([string]$Title, [bool]$Confirm) {
+    $d = New-Object StageUI.StageForm; $d.Text = $Title; $d.StartPosition = 'CenterParent'
+    $d.ClientSize = New-Object Drawing.Size((P 340), (P 170)); $d.FormBorderStyle = 'FixedDialog'; $d.MaximizeBox = $false; $d.MinimizeBox = $false
+    $null = New-Label $d 'Password' 16 12 300 22
+    $a = New-Text $d '' 16 36 308 28; $a.UseSystemPasswordChar = $true
+    $b = $null
+    if ($Confirm) { $null = New-Label $d 'Repeat password' 16 68 300 22; $b = New-Text $d '' 16 92 308 28; $b.UseSystemPasswordChar = $true }
+    $null = New-Btn $d 'OK' 0x2714 'Filled' $Thm::Blue 76 126 118 34 { $f = $this.FindForm(); $f.DialogResult = 'OK' }
+    $null = New-Btn $d 'Cancel' 0x2716 'Light' $Thm::Red 206 126 118 34 { $f = $this.FindForm(); $f.DialogResult = 'Cancel' }
+    $result = $null
+    if ($d.ShowDialog() -eq 'OK') {
+        if ($Confirm -and ($a.Text.Length -lt 4 -or $a.Text -cne $b.Text)) { [Windows.Forms.MessageBox]::Show('Use at least 4 characters and type the same password twice.', $Title, 0, 48) | Out-Null }
+        else { $result = $a.Text }
+    }
+    $d.Dispose(); return $result
+}
+function Set-AdminPassword {
+    $pw = Read-AdminPassword 'Set Admin password' $true
+    if (-not $pw) { return $false }
+    $salt = New-Object byte[] 16
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($salt)
+    $script:Cfg.AdminHash = [Convert]::ToBase64String($salt) + ':' + (Get-AdminHash $pw $salt)
+    Save-Settings; Write-Log 'ADMIN' 'PASSWORD-SET' ''
+    return $true
+}
+function Unlock-Admin {
+    $stored = [string]$script:Cfg.AdminHash
+    if (-not $stored) { return (Set-AdminPassword) }
+    $pw = Read-AdminPassword 'Admin' $false
+    if (-not $pw) { return $false }
+    $parts = $stored.Split(':')
+    if ($parts.Count -eq 2 -and (Get-AdminHash $pw ([Convert]::FromBase64String($parts[0]))) -ceq $parts[1]) { return $true }
+    Write-Log 'ADMIN' 'WRONG-PASSWORD' ''
+    [Windows.Forms.MessageBox]::Show('Wrong password.', 'Admin', 0, 48) | Out-Null
+    return $false
+}
+function Open-Settings([string]$StartTab = 'General') {
+    $d = New-Object StageUI.StageForm
+    $d.Text = 'Settings - Meeting Dashboard (' + $script:Scope + ' profile)'
+    $d.ClientSize = New-Object Drawing.Size((P 900), (P 636))
+    $d.FormBorderStyle = 'FixedSingle'; $d.MaximizeBox = $false; $d.MinimizeBox = $false; $d.StartPosition = 'CenterParent'
+    if ($script:Form.Icon) { $d.Icon = $script:Form.Icon }
+    $F = @{}
+    $pages = [ordered]@{}
+    $tabsDef = @(@('General', 'General', 0x2699), @('Commands', 'Commands', 0x1F517), @('Quick', 'Messages', 0x26A1), @('Scrcpy', 'Scrcpy', 0x1F5A5), @('Media', 'Media', 0x266B),
+                 @('TabletZoom', 'Tablet Zoom', 0x1F4F9), @('PcZoom', 'PC Zoom', 0x1F5A5), @('Custom', 'Custom Actions', 0x2328), @('Advanced', 'Admin', 0x1F39B), @('Backup', 'Backup & Restore', 0x1F4BE))
+    $tabButtons = @()
+    for ($ti = 0; $ti -lt $tabsDef.Count; $ti++) {
+        $td = $tabsDef[$ti]
+        $tx = 12 + ($ti % 5) * 176; $ty = 10 + [int][Math]::Floor($ti / 5) * 38
+        $tb = New-Btn $d $td[1] $td[2] 'Tab' $Thm::Blue $tx $ty 170 34 {
+            if ($this.Payload -eq 'Advanced' -and -not $F.Unlocked) { if (-not (Unlock-Admin)) { return }; $F.Unlocked = $true }
+            foreach ($k in @($pages.Keys)) { $pages[$k].Visible = ($k -eq $this.Payload) }
+            foreach ($o in $tabButtons) { $o.Selected = ($o.Payload -eq $this.Payload) }
+        }
+        $tb.Payload = $td[0]; $tb.TextSize = 9.5; $tb.IconSize = 11
+        $tabButtons += $tb
+    }
+    $card = New-Card $d '' 0 $Thm::Blue $Thm::Blue 12 90 876 486
+    foreach ($td in $tabsDef) {
+        $pg = New-Object Windows.Forms.Panel
+        $pg.BackColor = [Drawing.Color]::White
+        Place $pg 10 8 854 466
+        $pg.Visible = $false
+        $card.Controls.Add($pg)
+        $pages[$td[0]] = $pg
+    }
+    function Sec($pg, [int]$icon, [string]$title, $y) {
+        $null = New-IconLabel $pg $icon 0 $y 28 28 13 $Thm::Blue
+        $null = New-Label $pg $title 30 $y 600 28 12 'Bold'
+    }
+    $F.Feat = @{}
+    function Chk($pg, [string]$key, [string]$text, $x, $y, $w) {
+        $c = New-Object Windows.Forms.CheckBox
+        $c.Text = $text; $c.Checked = [bool]$script:Cfg[($key + 'Visible')]; $c.BackColor = [Drawing.Color]::White
+        $c.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Regular)
+        Place $c $x $y $w 26; $pg.Controls.Add($c)
+        $F.Feat[$key] = $c
+    }
+
+    $F.Name = @{}
+    function Nam($pg, [string]$key, $x, $y, $w) { $F.Name[$key] = New-Text $pg (Get-Name $key) $x $y $w 26 }
+
+    # ---- General
+    $pg = $pages['General']
+    Sec $pg 0x1F4F6 'Tablet (MacroDroid HTTP server)' 4
+    $null = New-Label $pg 'Hostname or IP' 10 44 160 28
+    $F.Host = New-Text $pg ([string]$script:Cfg.Host) 180 44 300 28
+    $null = New-Label $pg 'Port' 500 44 50 28
+    $F.Port = New-Text $pg ([string]$script:Cfg.Port) 550 44 90 28
+    $null = New-Label $pg 'Status refresh (s)' 10 84 160 28
+    $F.Refresh = New-Text $pg ([string]$script:Cfg.RefreshSeconds) 180 84 90 28
+    $null = New-Label $pg 'HTTP timeout (ms)' 300 84 175 28
+    $F.Timeout = New-Text $pg ([string]$script:Cfg.Timeout) 488 84 130 28
+    $null = New-Btn $pg 'Connection setup wizard' 0x2139 'Light' $Thm::Blue 180 124 240 34 { $this.FindForm().Close(); Show-FirstRun }
+    New-Line $pg 10 169 730
+    Sec $pg 0x1F4CB 'Logs' 178
+    $F.Logging = New-Object Windows.Forms.CheckBox
+    $F.Logging.Text = 'Keep activity logs'; $F.Logging.Checked = [bool]$script:Cfg.Logging; $F.Logging.BackColor = [Drawing.Color]::White
+    $F.Logging.Font = $Thm::F('Segoe UI', 10, [Drawing.FontStyle]::Regular)
+    Place $F.Logging 10 216 300 28; $pg.Controls.Add($F.Logging)
+    $null = New-Label $pg 'Log folder' 10 252 160 28
+    $F.LogDir = New-Text $pg ([string]$script:Cfg.LogDir) 180 252 470 28
+    $null = New-Btn $pg '' 0x1F4C2 'Light' $Thm::Blue 660 250 44 32 {
+        $fb = New-Object Windows.Forms.FolderBrowserDialog
+        if ($fb.ShowDialog() -eq 'OK') { $F.LogDir.Text = $fb.SelectedPath }
+    }
+    New-Line $pg 10 290 730
+    Sec $pg 0x1F464 'Profile' 298
+    $null = New-Label $pg ('This window edits the ' + $script:Scope + ' profile. Settings and logs are stored per Windows user in:') 10 332 730 26 9.5 'Regular' $Thm::Muted
+    $null = New-Label $pg $script:DataDir 10 356 730 26 9.5 'Bold'
+
+    # ---- Commands: button name + path + Enable
+    $pg = $pages['Commands']
+    $F.Cmd = @{}
+    $groups = @(
+        @(0x23F1, 'Stopwatch', 'TitleStopwatch', @(@('StartPath','SWStart',''), @('StopPath','SWPause',''), @('ResetPath','SWReset',''), @('StopwatchStatusPath','SWClock','Clock / status'))),
+        @(0x1F4AC, 'Messages', 'TitleMessages', @(@('ShowPath','MSGSend',''), @('HidePath','MSGHide',''))),
+        @(0x1F4F1, 'Tablet Control', 'TitleTablet', @(@('ScreenOnPath','TCOn',''), @('ScreenOffPath','TCOff',''), @('ScreenStatusPath','TCCheck',''))))
+    $y = 0
+    foreach ($g in $groups) {
+        $null = New-IconLabel $pg $g[0] 0 $y 28 28 13 $Thm::Blue
+        $null = New-Label $pg $g[1] 30 $y 300 28 12 'Bold'
+        $null = New-Label $pg 'Section name' 420 $y 100 28 9 'Regular' $Thm::Muted
+        Nam $pg $g[2] 524 ($y + 1) 230
+        $y += 30
+        foreach ($c in $g[3]) {
+            if ($c[2]) { $null = New-Label $pg $c[2] 30 $y 200 26 9 } else { Nam $pg ($c[1] + 'Name') 30 $y 200 }
+            $F.Cmd[$c[0]] = New-Text $pg ([string]$script:Cfg[$c[0]]) 244 $y 330 26
+            Chk $pg $c[1] 'Enable' 592 $y 66
+            $y += 29
+        }
+        $y += 3
+    }
+    $null = New-Label $pg 'Left box = name on the button. Right box = MacroDroid path.' 30 $y 600 22 9 'Regular' $Thm::Muted
+    $null = New-Btn $pg 'Restore default paths' 0x1F504 'Light' $Thm::Purple 660 ($y - 34) 190 34 {
+        foreach ($k in @($F.Cmd.Keys)) { $F.Cmd[$k].Text = [string]$script:Defaults[$k] }
+    }
+    $null = New-Label $pg ('Base URL: http://' + $script:Cfg.Host + ':' + $script:Cfg.Port) 30 ($y + 26) 600 24 9 'Regular' $Thm::Muted
+
+    # ---- Quick messages
+    $pg = $pages['Quick']
+    Sec $pg 0x26A1 'Quick Messages (saved in your user settings)' 4
+    $F.Q = @()
+    for ($i = 0; $i -lt 3; $i++) {
+        $null = New-Label $pg ('Quick message ' + ($i + 1)) 10 (44 + $i * 96) 200 24 10 'Bold'
+        $F.Q += New-Text $pg ([string]$script:Cfg.Presets[$i]) 10 (70 + $i * 96) 730 60 $true
+        Chk $pg ('MSGQ' + ($i + 1)) 'Show button' 620 (44 + $i * 96) 130
+    }
+    $null = New-Label $pg 'Main window buttons' 10 384 200 26 10 'Bold'
+    Nam $pg 'MSGScheduledName' 214 384 150
+    Chk $pg 'MSGScheduled' 'Enable' 372 384 80
+    Nam $pg 'MSGEditName' 480 384 150
+    Chk $pg 'MSGEdit' 'Enable' 638 384 80
+    $null = New-Label $pg 'Section name, Send and Hide are in the Commands tab.' 10 418 700 24 9 'Regular' $Thm::Muted
+    $null = New-Btn $pg 'Restore Default Messages' 0x21BA 'Light' $Thm::Blue 445 334 295 34 {
+        $defaults = @('Απάντηση Zoom','Αλλαγή ομιλητή ...','Τελική προσευχή ...')
+        for ($j=0; $j -lt 3; $j++) { $F.Q[$j].Text = $defaults[$j] }
+        $F.DefSecs.Text = '10'
+    }
+    $null = New-Label $pg 'Default display time (s)' 10 334 200 28
+    $F.DefSecs = New-Text $pg ([string]$script:Cfg.DefaultSeconds) 214 334 80 28
+
+    # ---- Scrcpy
+    $pg = $pages['Scrcpy']
+    Sec $pg 0x1F5A5 'Scrcpy - Wireless debugging (one-time setup per PC)' 0
+    Nam $pg 'TCShowName' 634 2 128
+    Chk $pg 'TCShow' 'Enable' 772 2 80
+    $guide = New-Card $pg 'Setup guide on the tablet' 0x1F4F1 ([Drawing.Color]::FromArgb(52, 132, 230)) ([Drawing.Color]::FromArgb(30, 100, 200)) 0 30 754 148
+    $steps = @(
+        '1  Settings > About tablet: tap "OS version" 7 times.',
+        '2  Developer options: turn ON "Wireless debugging" and "USB debugging (Security settings)" (for control).',
+        '3  First time only: "Pair device with pairing code". Type the pairing port and code, press PAIR.',
+        '4  Type the CONNECTION port from the main Wireless debugging screen. Press CONNECT, then TEST.',
+        '5  Press SAVE.',
+        '6  After a tablet restart, check the connection port again.')
+    for ($i = 0; $i -lt $steps.Count; $i++) { $null = New-Label $guide $steps[$i] 12 (34 + $i * 18) 730 19 9 }
+    $null = New-Label $pg 'Tablet address' 0 210 200 18 8.5 'Bold'
+    $null = New-Label $pg 'Pairing port' 268 210 110 20 9 'Bold'
+    $null = New-Label $pg 'Pairing code (not saved)' 378 210 170 20 9 'Bold'
+    $null = New-Label $pg 'Connection port' 560 210 140 20 9 'Bold'
+    $F.AdbAddr = New-Text $pg $(if ($script:Cfg.ScrcpyUseMainAddress) { [string]$script:Cfg.Host } else { [string]$script:Cfg.AdbAddress }) 0 232 258 28
+    $F.ScrUseMain = New-Object Windows.Forms.CheckBox
+    $F.ScrUseMain.Text = 'Use main tablet address'; $F.ScrUseMain.Checked = [bool]$script:Cfg.ScrcpyUseMainAddress
+    $F.ScrUseMain.BackColor = [Drawing.Color]::White
+    Place $F.ScrUseMain 0 188 250 18; $pg.Controls.Add($F.ScrUseMain)
+    $F.AdbAddr.Enabled = -not $F.ScrUseMain.Checked
+    $F.ScrUseMain.Add_CheckedChanged({
+        if ($F.ScrUseMain.Checked) { $F.AdbAddr.Text = $F.Host.Text.Trim() }
+        $F.AdbAddr.Enabled = -not $F.ScrUseMain.Checked
+    })
+    $F.Host.Add_TextChanged({ if ($F.ScrUseMain.Checked) { $F.AdbAddr.Text = $F.Host.Text.Trim() } })
+    $F.PairPort = New-Text $pg ([string]$script:Cfg.PairPort) 268 232 100 28
+    $F.PairCode = New-Text $pg '' 378 232 170 28
+    $F.ConnPort = New-Text $pg ([string]$script:Cfg.ConnectPort) 560 232 110 28
+    $F.AdbOut = New-Text $pg '' 0 310 754 62 $true
+    $F.AdbOut.ReadOnly = $true; $F.AdbOut.BackColor = [Drawing.Color]::FromArgb(246, 248, 252)
+    $F.AdbOut.Font = New-Object Drawing.Font('Consolas', 9)
+    $adbRun = {
+        param([string]$argsLine, $btn, [string]$okPattern)
+        $exe = Join-Path $F.ScrDir.Text.Trim() 'adb.exe'
+        $F.AdbOut.Text = '> adb ' + ($argsLine -replace '\s\d{6}$', ' ******')
+        Start-Bg $script:ProcCode @($exe, $argsLine, (Split-Path $exe -Parent), 20000) {
+            param($r, $ctx)
+            $out = $(if ($r) { [string]$r.Output } else { 'no result' })
+            $ctx.Box.AppendText("`r`n" + $out)
+            if ($ctx.Ok -eq '(?m)^device') {
+                $msg = 'TEST OK - tablet connected.'
+                if ($out -notmatch '(?m)^device') {
+                    $why = 'No answer. Check Wi-Fi and Wireless debugging.'
+                    if ($out -match 'not found') { $why = 'Not connected. Check the connection port and press CONNECT.' }
+                    if ($out -match 'offline') { $why = 'Tablet is offline. Turn Wireless debugging off and on.' }
+                    if ($out -match 'unauthorized') { $why = 'This PC is not authorised. PAIR again.' }
+                    $msg = 'TEST FAILED - ' + $why
+                }
+                $ctx.Box.AppendText("`r`n`r`n" + $msg)
+            }
+            $good = ($r -and $out -match $ctx.Ok -and $out -notmatch '(?i)fail|unable|error|cannot')
+            $ctx.Btn.Flash([bool]$good)
+            Write-Log 'ADB' $(if ($good) { 'OK' } else { 'ERROR' }) ($out -replace '\s+', ' ')
+        } @{ Box = $F.AdbOut; Btn = $btn; Ok = $okPattern }
+    }
+    $null = New-Btn $pg 'Pair' 0x1F511 'Filled' $Thm::Blue 0 270 130 34 {
+        $code = $F.PairCode.Text.Trim()
+        if ($code -notmatch '^\d{6}$' -or -not $F.PairPort.Text.Trim() -or -not $F.AdbAddr.Text.Trim()) { $this.Flash($false); $F.AdbOut.Text = 'Enter tablet address, pairing port and the 6-digit pairing code.'; return }
+        & $adbRun ('pair ' + $F.AdbAddr.Text.Trim() + ':' + $F.PairPort.Text.Trim() + ' ' + $code) $this '(?i)successfully paired'
+        $F.PairCode.Text = ''
+    }
+    $null = New-Btn $pg 'Connect' 0x1F517 'Filled' $Thm::Green 138 270 140 34 {
+        & $adbRun ('connect ' + $F.AdbAddr.Text.Trim() + ':' + $F.ConnPort.Text.Trim()) $this '(?i)connected to'
+    }
+    $null = New-Btn $pg 'Test' 0x2714 'Light' $Thm::Teal 286 270 110 34 {
+        & $adbRun ('-s ' + $F.AdbAddr.Text.Trim() + ':' + $F.ConnPort.Text.Trim() + ' get-state') $this '(?m)^device'
+    }
+    $null = New-Btn $pg 'Disconnect' 0x1F50C 'Light' $Thm::Red 404 270 140 34 { & $adbRun 'disconnect' $this '(?i)disconnected' }
+    $null = New-Btn $pg 'Devices' 0x1F4CB 'Light' $Thm::Blue 552 270 120 34 { & $adbRun 'devices -l' $this '(?i)list of devices' }
+    $null = New-Label $pg 'Scrcpy folder' 0 384 110 30 9.5 'Bold'
+    $F.ScrDir = New-Text $pg ([string]$script:Cfg.ScrcpyDir) 112 386 460 28
+    $null = New-Btn $pg '' 0x1F4C2 'Light' $Thm::Blue 580 384 44 32 {
+        $fb = New-Object Windows.Forms.FolderBrowserDialog
+        $fb.SelectedPath = $F.ScrDir.Text
+        if ($fb.ShowDialog() -eq 'OK') { $F.ScrDir.Text = $fb.SelectedPath }
+    }
+    $F.ScrState = New-Label $pg '' 632 384 122 32 9 'Bold' $Thm::Muted
+    $scrInstall = {
+        param($btn, [string]$source)
+        $dir = $F.ScrDir.Text.Trim()
+        if (-not $dir) { $btn.Flash($false); return }
+        $prm = @{ InstallPath = $dir; TabletHost = $F.AdbAddr.Text.Trim(); ConnectionPort = $F.ConnPort.Text.Trim() }
+        if ($source) { $prm.Source = $source }
+        $F.AdbOut.Text = 'Installing Scrcpy to ' + $dir + ' ...'
+        Start-Bg $script:ScriptCode @((Join-Path $script:Tools 'Install-Scrcpy.ps1'), $prm) {
+            param($r, $ctx)
+            $ctx.Box.Text = $(if ($r) { [string]$r.Output } else { 'no result' })
+            $ctx.Btn.Flash([bool]($r -and $r.Ok)); & $ctx.Refresh
+            Write-Log 'SCRCPY' $(if ($r -and $r.Ok) { 'INSTALLED' } else { 'INSTALL-FAILED' }) (([string]$ctx.Box.Text) -replace '\s+', ' ')
+        } @{ Box = $F.AdbOut; Btn = $btn; Refresh = $scrRefresh }
+    }
+    $scrRefresh = {
+        $dir = $F.ScrDir.Text.Trim()
+        if ($dir -and (Test-Path -LiteralPath (Join-Path $dir 'scrcpy.exe'))) { $F.ScrState.Text = 'Installed'; $F.ScrState.ForeColor = $Thm::Green }
+        else { $F.ScrState.Text = 'Not installed'; $F.ScrState.ForeColor = $Thm::Red }
+    }
+    $payload = Join-Path $PSScriptRoot 'payload\scrcpy'
+    $hasPayload = [bool](Get-ChildItem -LiteralPath $payload -Recurse -Include 'scrcpy.exe', 'scrcpy-win*.zip' -ErrorAction SilentlyContinue | Select-Object -First 1)
+    $instBtn = New-Btn $pg 'Install Scrcpy' 0x2B07 'Filled' $Thm::Green 0 424 180 40 { & $scrInstall $this '' }
+    $instBtn.Enabled = $hasPayload -or (Test-Path -LiteralPath (Join-Path ([string]$script:Cfg.ScrcpyDir) 'scrcpy.exe'))
+    
+    $null = New-Btn $pg 'Install from ZIP...' 0x1F4E6 'Light' $Thm::Green 188 424 190 40 {
+        $of = New-Object Windows.Forms.OpenFileDialog
+        $of.Filter = 'Scrcpy release (scrcpy-win64-*.zip)|*.zip'
+        if ($of.ShowDialog() -eq 'OK') { & $scrInstall $this $of.FileName }
+    }
+    $null = New-Btn $pg 'Download official Scrcpy' 0x2B07 'Light' $Thm::Blue 386 424 368 40 {
+        $dir=$F.ScrDir.Text.Trim()
+        if(-not $dir){return}
+        if([Windows.Forms.MessageBox]::Show('Download official Scrcpy v5.2 from GitHub and install into '+$dir+'?', 'Scrcpy download', 4, 32) -ne 'Yes'){return}
+        $F.AdbOut.Text='Downloading official Scrcpy v5.2 (SHA256 verified)...'
+        Start-Bg $script:ScriptCode @((Join-Path $script:Tools 'Download-Install-Scrcpy.ps1'), @{InstallPath=$dir;TabletHost=$F.AdbAddr.Text.Trim();ConnectionPort=$F.ConnPort.Text.Trim()}) {
+            param($r,$ctx)
+            $ctx.Box.Text=$(if($r){[string]$r.Output}else{'No result'})
+            $ctx.Btn.Flash([bool]($r -and $r.Ok))
+            Write-Log 'SCRCPY' $(if ($r -and $r.Ok) { 'INSTALLED' } else { 'DOWNLOAD-FAILED' }) (([string]$ctx.Box.Text) -replace '\s+', ' ')
+            & $ctx.Refresh
+        } @{Box=$F.AdbOut;Btn=$this;Refresh=$scrRefresh}
+    }
+    & $scrRefresh
+
+    # ---- Tablet Zoom
+    $pg = $pages['TabletZoom']
+    Sec $pg 0x1F4F9 'Tablet Zoom Control' 0
+    $null = New-Label $pg 'Section name' 10 36 120 26
+    Nam $pg 'TitleTabletZoom' 170 36 300
+    $null = New-Label $pg 'Meeting link' 10 68 120 28
+    $F.ZoomLink = New-Text $pg ([string]$script:Cfg.ZoomLink) 170 68 570 28
+    $null = New-Label $pg 'Button name' 10 102 150 20 9 'Regular' $Thm::Muted
+    $null = New-Label $pg 'MacroDroid path' 170 102 200 20 9 'Regular' $Thm::Muted
+    $F.TZPath = @{}
+    $specs = @(@('TZConnect','Connect','TZJoinPath'), @('TZDisconnect','Disconnect','TZLeavePath'), @('TZMute','Mute','TZMutePath'), @('TZUnmute','Unmute','TZUnmutePath'), @('TZAudioOff','Audio Off','TZAudioOffPath'))
+    for ($i = 0; $i -lt $specs.Count; $i++) {
+        $sp = $specs[$i]; $y = 124 + $i * 36
+        Nam $pg ($sp[0] + 'Name') 10 $y 150
+        $F.TZPath[$sp[2]] = New-Text $pg ([string]$script:Cfg[$sp[2]]) 170 $y 390 28
+        Chk $pg $sp[0] 'Enable' 576 ($y + 1) 90
+    }
+    $null = New-Label $pg 'Only enabled buttons appear in the main window. Test your MacroDroid macro first, then enable it.' 10 310 830 24 9.5 'Regular' $Thm::Muted
+
+    # ---- PC Zoom
+    $pg = $pages['PcZoom']
+    Sec $pg 0x1F5A5 'PC Zoom Control' 0
+    $null = New-Label $pg 'Section name' 10 26 120 24
+    Nam $pg 'TitlePcZoom' 140 26 300
+    $null = New-Label $pg 'Meeting link' 10 54 120 24
+    $F.PcZoomLink = New-Text $pg ([string]$script:Cfg.PcZoomLink) 140 54 600 24
+    $null = New-Label $pg 'Button name' 140 80 200 18 9 'Regular' $Thm::Muted
+    $null = New-Label $pg 'Keyboard shortcut' 354 80 200 18 9 'Regular' $Thm::Muted
+    $F.PcKey = @{}
+    # key, label, settings key of the shortcut ('' = none), note shown instead of a text box
+    $pcSpecs = @(
+        @('PZStart','Join Meeting','','Uses the meeting link above'),
+        @('PZRight','Zoom to Right','CA1Target',''),
+        @('PZLeft','Zoom to Left','CA2Target',''),
+        @('PZLeave','Leave Meeting','HkLeave',''),
+        @('PZEnd','End for All','','Same shortcut as Leave Meeting'),
+        @('PZMuteAll','Mute All','HkMuteAll',''),
+        @('PZHands','Lower Hands','','No shortcut - clicks the button inside Zoom'),
+        @('PZCamera','Camera','HkCamera',''),
+        @('PZAudio','Audio','HkAudio',''))
+    for ($i = 0; $i -lt $pcSpecs.Count; $i++) {
+        $sp = $pcSpecs[$i]; $y = 100 + $i * 33
+        Nam $pg ($sp[0] + 'Name') 140 $y 200
+        if ($sp[2]) { $F.PcKey[$sp[2]] = New-Text $pg ([string]$script:Cfg[$sp[2]]) 354 $y 330 26 }
+        else { $null = New-Label $pg $sp[3] 354 $y 330 26 9 'Regular' $Thm::Muted }
+        Chk $pg $sp[0] 'Enable' 700 $y 90
+    }
+    $null = New-Label $pg 'Only enabled buttons appear in the main window. Test the shortcut in Zoom first, then enable it.' 10 402 830 24 9.5 'Regular' $Thm::Muted
+    $F.Global = New-Object Windows.Forms.CheckBox; $F.Global.Checked = [bool]$script:Cfg.PcZoomGlobalKeys
+
+    # ---- Media
+    $pg = $pages['Media']
+    Sec $pg 0x266B 'Music - MP3 folder' 0
+    $null = New-Label $pg 'Section name' 10 40 110 28
+    Nam $pg 'TitleMedia' 122 40 520
+    $null = New-Label $pg 'Music folder' 10 76 110 28
+    $F.MusicDir = New-Text $pg (Get-MusicDir) 122 76 520 28
+    $F.MusicDir.ReadOnly = $true; $F.MusicDir.BackColor = [Drawing.Color]::FromArgb(246, 248, 252)
+    $F.MusicCustom = [string]$script:Cfg.MusicDir
+    $F.MusicCount = New-Label $pg '' 122 110 520 24 9.5 'Bold'
+    $F.MusicRefresh = {
+        $dir = [Environment]::ExpandEnvironmentVariables($F.MusicDir.Text)
+        $n = @(Get-ChildItem -LiteralPath $dir -Filter '*.mp3' -File -ErrorAction SilentlyContinue).Count
+        if (-not (Test-Path -LiteralPath $dir)) { $F.MusicCount.Text = 'Folder not found - it will be created when you press Open Music Folder.'; $F.MusicCount.ForeColor = $Thm::Orange }
+        elseif ($n -eq 0) { $F.MusicCount.Text = 'No MP3 files found yet.'; $F.MusicCount.ForeColor = $Thm::Orange }
+        else { $F.MusicCount.Text = ([string]$n + ' MP3 file(s) found.'); $F.MusicCount.ForeColor = $Thm::Green }
+    }
+    $null = New-Btn $pg 'Open Music Folder' 0x1F4C2 'Filled' $Thm::Blue 10 142 190 36 {
+        $dir = [Environment]::ExpandEnvironmentVariables($F.MusicDir.Text)
+        try { New-Item -ItemType Directory -Force -Path $dir -ErrorAction Stop | Out-Null; Start-Process explorer.exe ('"' + $dir + '"'); Write-Log 'MEDIA' 'OPEN-FOLDER' $dir }
+        catch { $this.Flash($false); [Windows.Forms.MessageBox]::Show(('Cannot open the folder:' + "`r`n" + $_.Exception.Message), 'Media', 0, 48) | Out-Null }
+        & $F.MusicRefresh
+    }
+    $null = New-Btn $pg 'Refresh' 0x1F504 'Light' $Thm::Blue 396 142 110 36 { & $F.MusicRefresh }
+    $null = New-Btn $pg 'Change...' 0x270F 'Light' $Thm::Purple 514 142 130 36 {
+        $fb = New-Object Windows.Forms.FolderBrowserDialog
+        $fb.Description = 'Select the folder with the MP3 files'
+        $fb.SelectedPath = $F.MusicDir.Text
+        if ($fb.ShowDialog() -eq 'OK') { $F.MusicDir.Text = $fb.SelectedPath; $F.MusicCustom = $fb.SelectedPath; & $F.MusicRefresh }
+    }
+    $null = New-Btn $pg 'Use Default' 0x21BA 'Light' $Thm::Gray 652 142 140 36 {
+        $F.MusicCustom = ''; $F.MusicDir.Text = (Join-Path $PSScriptRoot 'Music'); & $F.MusicRefresh
+    }
+    & $F.MusicRefresh
+
+    $null = New-Label $pg 'Buttons on main window' 10 190 300 24 10 'Bold'
+    $row = 0
+    foreach ($k in @('MPPlay', 'MPPause', 'MPStop')) {
+        Nam $pg ($k + 'Name') 122 (216 + $row * 30) 220
+        Chk $pg $k 'Enable' 356 (216 + $row * 30) 80
+        $row++
+    }
+    $null = New-Label $pg 'Play All: random order, non-stop, until Stop.' 444 216 400 26 9 'Regular' $Thm::Muted
+
+    $null = New-Label $pg 'Automatic stop before the meeting' 10 312 400 24 10 'Bold'
+    $F.AutoStop = New-Object Windows.Forms.CheckBox
+    $F.AutoStop.Text = 'Stop the music automatically (30 s fade out and countdown)'; $F.AutoStop.Checked = [bool]$script:Cfg.AutoStopEnabled; $F.AutoStop.BackColor = [Drawing.Color]::White
+    $F.AutoStop.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Regular)
+    Place $F.AutoStop 122 338 520 26; $pg.Controls.Add($F.AutoStop)
+    $F.Day = @{}; $F.Time = @{}
+    $meet = @(@('Midweek', 'Midweek meeting', @('Monday - Friday','Monday','Tuesday','Wednesday','Thursday','Friday')), @('Weekend', 'Weekend meeting', @('Saturday - Sunday','Saturday','Sunday')))
+    $row = 0
+    foreach ($mt in $meet) {
+        $my = 370 + $row * 34
+        $null = New-Label $pg $mt[1] 10 $my 150 28 9.5
+        $cb = New-Object Windows.Forms.ComboBox
+        $cb.DropDownStyle = 'DropDownList'; $cb.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Regular)
+        foreach ($d0 in $mt[2]) { [void]$cb.Items.Add($d0) }
+        $cb.SelectedItem = [string]$script:Cfg[$mt[0] + 'Day']; if ($cb.SelectedIndex -lt 0) { $cb.SelectedIndex = 0 }
+        Place $cb 170 $my 180 28; $pg.Controls.Add($cb)
+        $F.Day[$mt[0]] = $cb
+        $F.Time[$mt[0]] = New-Text $pg ([string]$script:Cfg[$mt[0] + 'Time']) 362 $my 80 28
+        $row++
+    }
+    $null = New-Label $pg 'Start time, e.g. 19:00 (empty = none)' 454 370 390 28 9 'Regular' $Thm::Muted
+
+    $null = New-Btn $pg 'Add MP3 Files...' 0x2795 'Filled' $Thm::Orange 208 142 180 36 {
+        $dir = [Environment]::ExpandEnvironmentVariables($F.MusicDir.Text)
+        $of = New-Object Windows.Forms.OpenFileDialog
+        $of.Filter = 'MP3 files (*.mp3)|*.mp3'; $of.Multiselect = $true; $of.Title = 'Select the MP3 files to add'
+        if ($of.ShowDialog() -ne 'OK') { return }
+        try { New-Item -ItemType Directory -Force -Path $dir -ErrorAction Stop | Out-Null }
+        catch { [Windows.Forms.MessageBox]::Show(('Cannot create the music folder:' + "`r`n" + $_.Exception.Message), 'Media', 0, 48) | Out-Null; return }
+        $added = 0; $skipped = 0; $failed = 0
+        foreach ($src in $of.FileNames) {
+            if ((Split-Path $src -Parent).TrimEnd('\') -ieq $dir.TrimEnd('\')) { $skipped++; continue }
+            $dst = Join-Path $dir ([IO.Path]::GetFileName($src))
+            if (Test-Path -LiteralPath $dst) {
+                $a = [Windows.Forms.MessageBox]::Show(('"' + [IO.Path]::GetFileName($src) + '" already exists in the music folder.' + "`r`n`r`nYes = Replace     No = Skip     Cancel = Stop"), 'Add MP3 Files', 3, 32, 256)
+                if ($a -eq 'Cancel') { break }
+                if ($a -ne 'Yes') { $skipped++; continue }
+            }
+            try { Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop; $added++ }
+            catch { $failed++; Write-Log 'MEDIA' 'ADD-ERROR' ($src + ' - ' + $_.Exception.Message) }
+        }
+        & $F.MusicRefresh
+        Write-Log 'MEDIA' 'ADD-FILES' ('added=' + $added + ' skipped=' + $skipped + ' failed=' + $failed + ' -> ' + $dir)
+        $this.Flash($failed -eq 0)
+        [Windows.Forms.MessageBox]::Show(('Added: ' + $added + "`r`nSkipped: " + $skipped + "`r`nFailed: " + $failed + "`r`n`r`nFolder: " + $dir), 'Add MP3 Files', 0, $(if ($failed) { 48 } else { 64 })) | Out-Null
+    }
+
+    # ---- Custom Actions
+    $pg = $pages['Custom']
+    $null = New-IconLabel $pg 0x2328 0 4 28 28 13 $Thm::Blue
+    $null = New-Label $pg 'Custom Actions - 3 buttons' 30 4 380 28 12 'Bold'
+    $null = New-Label $pg 'Section name' 420 4 100 28 9 'Regular' $Thm::Muted
+    Nam $pg 'TitleCustom' 524 5 230
+    $null = New-Label $pg 'A button appears only when it is ticked and has a Target. Keys: e.g. CTRL+ALT+M, Window = process name (e.g. Zoom).' 10 30 840 22 8.5 'Regular' $Thm::Muted
+    $F.CA = @()
+    $types = @('Keys', 'Application', 'File', 'Folder', 'URL', 'Script')
+    for ($i = 3; $i -le 5; $i++) {
+        $p = 'CA' + $i; $y = 58 + ($i - 3) * 82; $row = @{}
+        $row.En = New-Object Windows.Forms.CheckBox
+        $row.En.Text = ('#' + ($i - 2)); $row.En.Checked = [bool]$script:Cfg[$p + 'Enabled']; $row.En.BackColor = [Drawing.Color]::White
+        $row.En.Font = $Thm::F('Segoe UI', 10, [Drawing.FontStyle]::Bold)
+        Place $row.En 10 $y 54 28; $pg.Controls.Add($row.En)
+        $row.Label = New-Text $pg ([string]$script:Cfg[$p + 'Label']) 66 $y 300 28
+        $row.Type = New-Object Windows.Forms.ComboBox
+        $row.Type.DropDownStyle = 'DropDownList'; $row.Type.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Regular)
+        foreach ($t in $types) { [void]$row.Type.Items.Add($t) }
+        $row.Type.SelectedItem = [string]$script:Cfg[$p + 'Type']; if ($row.Type.SelectedIndex -lt 0) { $row.Type.SelectedIndex = 1 }
+        Place $row.Type 374 $y 130 28; $pg.Controls.Add($row.Type)
+        $null = New-Label $pg 'Target' 10 ($y + 34) 54 28 9
+        $row.Target = New-Text $pg ([string]$script:Cfg[$p + 'Target']) 66 ($y + 34) 300 28
+        $bb = New-Btn $pg '' 0x1F4C2 'Light' $Thm::Blue 370 ($y + 32) 36 32 {
+            $r = $F.CA[[int]$this.Payload]
+            switch ([string]$r.Type.SelectedItem) {
+                'Folder' { $fb = New-Object Windows.Forms.FolderBrowserDialog; if ($fb.ShowDialog() -eq 'OK') { $r.Target.Text = $fb.SelectedPath } }
+                'Keys' { [Windows.Forms.MessageBox]::Show('Type the key combination, e.g. WIN+SHIFT+RIGHT, CTRL+ALT+M, F5.', 'Custom Actions', 0, 64) | Out-Null }
+                'URL' { [Windows.Forms.MessageBox]::Show('Type the web address, e.g. https://example.com', 'Custom Actions', 0, 64) | Out-Null }
+                default { $of = New-Object Windows.Forms.OpenFileDialog; $of.Filter = 'Programs and scripts|*.exe;*.ps1;*.bat;*.cmd;*.vbs;*.lnk|All files|*.*'; if ($of.ShowDialog() -eq 'OK') { $r.Target.Text = $of.FileName } }
+            }
+        }
+        $bb.Payload = [string]($i - 3); $bb.IconSize = 11
+        $null = New-Label $pg 'Window / Args' 412 ($y + 34) 90 28 9
+        $row.Args = New-Text $pg ([string]$script:Cfg[$p + 'Args']) 504 ($y + 34) 150 28
+        $null = New-Label $pg 'Start in' 660 ($y + 34) 54 28 9
+        $row.Dir = New-Text $pg ([string]$script:Cfg[$p + 'Dir']) 714 ($y + 34) 138 28
+        New-Line $pg 10 ($y + 72) 840
+        $F.CA += $row
+    }
+
+    # ---- Admin (password protected)
+    $pg = $pages['Advanced']
+    Sec $pg 0x1F39B ('Admin  -  v' + $script:StageVersion + '  (' + $script:Scope + ' profile)') 0
+    $null = New-Btn $pg 'Change password' 0x1F511 'Light' $Thm::Blue 10 34 200 36 { if (Set-AdminPassword) { $this.Flash($true) } }
+    Sec $pg 0x1F4C2 'Folders' 84
+    $null = New-Btn $pg 'Program' 0x1F4C2 'Light' $Thm::Blue 10 118 150 36 { Start-Process explorer.exe $PSScriptRoot }
+    $null = New-Btn $pg 'Data' 0x1F4C2 'Light' $Thm::Blue 168 118 150 36 { Start-Process explorer.exe $script:DataDir }
+    $null = New-Btn $pg 'Backups' 0x1F4C2 'Light' $Thm::Blue 326 118 150 36 { $x = Get-StageBackupDir; New-Item -ItemType Directory -Force -Path $x | Out-Null; Start-Process explorer.exe $x }
+    $null = New-Btn $pg 'Scrcpy' 0x1F4C2 'Light' $Thm::Blue 484 118 150 36 { Start-Process explorer.exe ([string]$script:Cfg.ScrcpyDir) }
+    $null = New-Btn $pg 'Music' 0x1F4C2 'Light' $Thm::Blue 642 118 150 36 { Start-Process explorer.exe (Get-MusicDir) }
+    Sec $pg 0x2699 'Settings and logs' 170
+    $null = New-Btn $pg 'Open settings.json' 0x2699 'Light' $Thm::Teal 10 204 200 36 { Start-Process notepad.exe ('"' + $script:SettingsFile + '"') }
+    $null = New-Btn $pg 'Export settings...' 0x1F4BE 'Light' $Thm::Teal 218 204 200 36 {
+        $sf = New-Object Windows.Forms.SaveFileDialog; $sf.Filter = 'Settings (*.json)|*.json'; $sf.FileName = 'settings.json'
+        if ($sf.ShowDialog() -eq 'OK') { Copy-Item -LiteralPath $script:SettingsFile -Destination $sf.FileName -Force; $this.Flash($true) }
+    }
+    $null = New-Btn $pg 'Open logs' 0x1F4C2 'Light' $Thm::Teal 426 204 170 36 { Open-Logs }
+    $null = New-Btn $pg 'Delete logs > 30 days' 0x1F5D1 'Light' $Thm::Red 604 204 220 36 {
+        if ([Windows.Forms.MessageBox]::Show('Delete log files older than 30 days?', 'Admin', 4, 32, 256) -ne 'Yes') { return }
+        $x = [Environment]::ExpandEnvironmentVariables([string]$script:Cfg.LogDir)
+        Get-ChildItem -LiteralPath $x -Filter 'stage-*.csv' -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force
+        $this.Flash($true)
+    }
+    Sec $pg 0x1F5D1 'Uninstall' 262
+    $null = New-Btn $pg 'Uninstall Scrcpy' 0x1F5D1 'Light' $Thm::Red 10 296 250 42 {
+        $dir = [string]$script:Cfg.ScrcpyDir
+        if ([Windows.Forms.MessageBox]::Show(('Remove the Scrcpy files installed by Meeting Dashboard from ' + $dir + '?'), 'Uninstall Scrcpy', 4, 48, 256) -ne 'Yes') { return }
+        try { $out = & (Join-Path $script:Tools 'Uninstall-Scrcpy.ps1') -InstallPath $dir } catch { $out = $_.Exception.Message }
+        [Windows.Forms.MessageBox]::Show(($out -join "`r`n"), 'Uninstall Scrcpy', 0, 64) | Out-Null
+    }
+    $null = New-Btn $pg 'Uninstall Meeting Dashboard...' 0x1F5D1 'Filled' $Thm::Red 268 296 330 42 {
+        $q = [Windows.Forms.MessageBox]::Show(('Uninstall Meeting Dashboard (' + $script:Scope + ' installation)?' + "`r`n`r`nThe application will close."), 'Uninstall', 4, 48, 256)
+        if ($q -ne 'Yes') { return }
+        $del = ([Windows.Forms.MessageBox]::Show('Also delete your settings and logs?', 'Uninstall', 4, 32, 256) -eq 'Yes')
+        $a = @('-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', (Quote-Arg (Join-Path $script:Tools 'Uninstall-StageDashboard.ps1')), '-Scope', $script:Scope, '-WaitProcessId', $PID)
+        if ($del) { $a += '-DeleteData' }
+        Start-Process -FilePath (Get-PowerShellExe) -ArgumentList $a -WindowStyle Hidden | Out-Null
+        $script:Exiting = $true
+        $this.FindForm().Close()
+        $script:Form.Close()
+    }
+
+    # ---- Backup & Restore
+    $pg = $pages['Backup']
+    $null = New-IconLabel $pg 0x1F4BE 0 0 44 44 22 $Thm::Blue
+    $null = New-Label $pg 'Backup & Restore Settings' 50 0 600 28 14 'Bold'
+    $null = New-Label $pg 'Create a backup of your settings or restore them from a previous backup.' 50 26 700 22 9.5 'Regular' $Thm::Muted
+    # backup card
+    $bk1 = New-Card $pg '' 0 $Thm::Green $Thm::Green 0 54 420 108
+    $bk1.HeaderHeight = 0; $bk1.BodyColor = [Drawing.Color]::FromArgb(236, 249, 240)
+    $null = New-IconLabel $bk1 0x1F4BE 8 10 44 44 22 $Thm::Green
+    $null = New-Label $bk1 'Backup Settings' 58 8 240 26 12 'Bold'
+    $null = New-Label $bk1 'Create a new backup of all application settings (recommended before changes, upgrade or uninstall).' 58 32 350 36 8.5 'Regular' $Thm::Muted
+    $F.BkNow = New-Btn $bk1 'Backup Now' 0x2795 'Filled' $Thm::Green 268 68 140 32 {
+        try {
+            $file = New-StageSettingsBackup $script:DataDir 'Manual' $script:Scope
+            if (-not $file) { [void](Save-Settings); $file = New-StageSettingsBackup $script:DataDir 'Manual' $script:Scope }
+            Write-Log 'BACKUP' 'MANUAL' $file
+            & $F.BkRefresh
+            $this.Flash($true)
+            Set-Status ('Backup created: ' + (Split-Path $file -Leaf)) 'ok'
+        } catch {
+            $this.Flash($false)
+            Write-Log 'BACKUP' 'ERROR' $_.Exception.Message
+            [Windows.Forms.MessageBox]::Show(('Backup failed:' + "`r`n" + $_.Exception.Message), 'Backup', 0, 16) | Out-Null
+        }
+    }
+    # restore card
+    $bk2 = New-Card $pg '' 0 $Thm::Blue $Thm::Blue 434 54 420 108
+    $bk2.HeaderHeight = 0; $bk2.BodyColor = [Drawing.Color]::FromArgb(236, 243, 253)
+    $null = New-IconLabel $bk2 0x21BA 8 10 44 44 22 $Thm::Blue
+    $null = New-Label $bk2 'Restore Settings' 58 8 240 26 12 'Bold'
+    $null = New-Label $bk2 'Restore settings from a previous backup. (Current settings will be backed up first.)' 58 32 350 36 8.5 'Regular' $Thm::Muted
+    $F.BkRestoreSel = New-Btn $bk2 'Restore Selected' 0x21BA 'Filled' $Thm::Blue 150 68 160 32 {
+        if ($F.BkList.SelectedItems.Count -lt 1) { $this.Flash($false); [Windows.Forms.MessageBox]::Show('Select a backup in the list first.', 'Restore', 0, 64) | Out-Null; return }
+        & $F.BkRestore ([string]$F.BkList.SelectedItems[0].Tag) $this
+    }
+    $null = New-Btn $bk2 'Browse...' 0x1F4C2 'Light' $Thm::Blue 316 68 92 32 {
+        $of = New-Object Windows.Forms.OpenFileDialog
+        $of.Filter = 'Settings backups (*.zip)|*.zip'; $of.InitialDirectory = (Get-StageBackupDir)
+        if ($of.ShowDialog() -eq 'OK') { & $F.BkRestore $of.FileName $this }
+    }
+    # info strip
+    $strip = New-Card $pg '' 0 $Thm::Blue $Thm::Blue 0 170 854 44
+    $strip.HeaderHeight = 0
+    $null = New-IconLabel $strip 0x1F4C5 6 6 30 30 14 $Thm::Green
+    $null = New-Label $strip 'Last Backup:' 38 3 120 18 8.5 'Bold'
+    $F.BkLast = New-Label $strip '-' 38 20 160 20 9.5
+    $null = New-IconLabel $strip 0x1F4C1 206 6 30 30 14 $Thm::Orange
+    $null = New-Label $strip 'Backup Location:' 238 3 200 18 8.5 'Bold'
+    $null = New-Label $strip (Get-StageBackupDir) 238 20 420 20 8.5 'Regular' $Thm::Muted
+    $null = New-Btn $strip 'Open Backup Folder' 0x1F4C2 'Light' $Thm::Orange 666 5 180 34 {
+        $dir = Get-StageBackupDir
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Start-Process explorer.exe $dir
+    }
+    # list
+    $lc = New-Card $pg 'Available Backups (Newest First)' 0x1F552 $Thm::Blue ([Drawing.Color]::FromArgb(20, 84, 196)) 0 222 854 140
+    $F.BkList = New-Object Windows.Forms.ListView
+    $F.BkList.View = 'Details'; $F.BkList.FullRowSelect = $true; $F.BkList.MultiSelect = $false; $F.BkList.HideSelection = $false
+    $F.BkList.BorderStyle = 'None'; $F.BkList.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Regular)
+    $F.BkList.HeaderStyle = 'Nonclickable'
+    [void]$F.BkList.Columns.Add('Backup File', (P 420))
+    [void]$F.BkList.Columns.Add('Date & Time', (P 220))
+    [void]$F.BkList.Columns.Add('Size', (P 150))
+    Place $F.BkList 8 40 836 92
+    $lc.Controls.Add($F.BkList)
+    $F.BkList.Add_DoubleClick({ if ($F.BkList.SelectedItems.Count -gt 0) { & $F.BkRestore ([string]$F.BkList.SelectedItems[0].Tag) $F.BkRestoreSel } })
+    $F.BkRefresh = {
+        $F.BkList.BeginUpdate()
+        try {
+            $F.BkList.Items.Clear()
+            $all = @(Get-StageSettingsBackups)
+            foreach ($fi in $all) {
+                $it = New-Object Windows.Forms.ListViewItem($fi.Name)
+                [void]$it.SubItems.Add($fi.LastWriteTime.ToString('dd/MM/yyyy HH:mm'))
+                [void]$it.SubItems.Add(([string]([Math]::Max(1, [int][Math]::Ceiling($fi.Length / 1KB))) + ' KB'))
+                $it.Tag = $fi.FullName
+                [void]$F.BkList.Items.Add($it)
+            }
+            if ($F.BkList.Items.Count -gt 0) { $F.BkList.Items[0].Selected = $true }
+            $F.BkLast.Text = $(if ($all.Count -gt 0) { $all[0].LastWriteTime.ToString('yyyy-MM-dd HH:mm') } else { 'No backups yet' })
+        } finally { $F.BkList.EndUpdate() }
+    }
+    $F.BkRestore = {
+        param([string]$file, $btn)
+        $q = 'Restore settings from:' + "`r`n" + (Split-Path $file -Leaf) + "`r`n`r`n" + 'Your current settings will be backed up first.'
+        if ([Windows.Forms.MessageBox]::Show($q, 'Restore Settings', 4, 32, 256) -ne 'Yes') { return }
+        try {
+            $null = Read-StageSettingsBackup $file
+            $safety = New-StageSettingsBackup $script:DataDir 'BeforeRestore' $script:Scope
+            $null = Restore-StageSettingsBackup $file $script:DataDir
+            Import-AppSettings
+            $script:UI.Secs.SelectedItem = ([string]$script:Cfg.DefaultSeconds + ' s')
+            Apply-Settings
+            $script:ConfigGeneration++; $script:PollBusy = $false; $script:LastPoll = [DateTime]::MinValue; $script:Fails = 0; $script:PollNow = $true
+            Set-ScreenCheck 'reset' ''; Set-TestResult 'none' ''
+            Write-Log 'BACKUP' 'RESTORED' ((Split-Path $file -Leaf) + $(if ($safety) { '  (previous settings: ' + (Split-Path $safety -Leaf) + ')' } else { '' }))
+            Set-Status ('Settings restored from ' + (Split-Path $file -Leaf)) 'ok'
+            $msg = 'Settings restored and loaded.'
+            if ($safety) { $msg += "`r`n`r`nYour previous settings were saved as:`r`n" + (Split-Path $safety -Leaf) }
+            [Windows.Forms.MessageBox]::Show($msg, 'Restore Settings', 0, 64) | Out-Null
+            $script:ReopenSettings = 'Backup'
+            $d.Close()
+        } catch {
+            if ($btn) { $btn.Flash($false) }
+            Write-Log 'BACKUP' 'RESTORE-ERROR' $_.Exception.Message
+            [Windows.Forms.MessageBox]::Show(('Restore failed - your current settings were not changed.' + "`r`n`r`n" + $_.Exception.Message), 'Restore Settings', 0, 16) | Out-Null
+        }
+    }
+    # options
+    $oc = New-Card $pg 'Backup Options' 0x2699 $Thm::Blue ([Drawing.Color]::FromArgb(20, 84, 196)) 0 370 854 96
+    $null = New-Label $oc 'Create a backup automatically:' 14 40 260 22 9.5 'Bold'
+    $F.BkOpt = @{}
+    $optDef = @(@('BackupBeforeSave', 'Before saving settings', 14, 64), @('BackupBeforeUpgrade', 'Before upgrade / reinstall', 214, 64), @('BackupBeforeUninstall', 'Before uninstall', 444, 64))
+    foreach ($od in $optDef) {
+        $cb = New-Object Windows.Forms.CheckBox
+        $cb.Text = $od[1]; $cb.Checked = [bool]$script:Cfg[$od[0]]; $cb.BackColor = [Drawing.Color]::White
+        $cb.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Regular)
+        Place $cb $od[2] $od[3] 220 24; $oc.Controls.Add($cb)
+        $F.BkOpt[$od[0]] = $cb
+    }
+    $null = New-Label $oc 'Backups are kept until you delete them (Open Backup Folder).' 284 40 560 22 9 'Regular' $Thm::Muted
+    & $F.BkRefresh
+
+    # ---- buttons
+    $null = New-Btn $d 'Save' 0x1F4BE 'Filled' $Thm::Blue 630 586 128 42 {
+        $errs = @()
+        $h = $F.Host.Text.Trim()
+        if ($h -notmatch '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$') { $errs += 'Hostname is not valid.' }
+        $port = 0; if (-not [int]::TryParse($F.Port.Text.Trim(), [ref]$port) -or $port -lt 1 -or $port -gt 65535) { $errs += 'Port must be 1-65535.' }
+        $ref = 0; if (-not [int]::TryParse($F.Refresh.Text.Trim(), [ref]$ref) -or $ref -lt 1 -or $ref -gt 30) { $errs += 'Refresh must be 1-30 seconds.' }
+        $to = 0; if (-not [int]::TryParse($F.Timeout.Text.Trim(), [ref]$to) -or $to -lt 500 -or $to -gt 20000) { $errs += 'Timeout must be 500-20000 ms.' }
+        $ds = 0; if (-not [int]::TryParse($F.DefSecs.Text.Trim(), [ref]$ds) -or $ds -lt 1 -or $ds -gt 600) { $errs += 'Default display time must be 1-600 s.' }
+        foreach ($box in @(@($F.Cmd.Values) + @($F.TZPath.Values))) { if ($box.Text.Trim() -notmatch '^/[A-Za-z0-9/_.\-]*$') { $errs += ('Invalid path: ' + $box.Text) } }
+        foreach ($k in @('Midweek', 'Weekend')) { $tm = $F.Time[$k].Text.Trim(); if ($tm -and $tm -notmatch '^([01]?\d|2[0-3])[:.][0-5]\d$') { $errs += ($k + ' meeting time must look like 19:00.') } }
+        if ($errs.Count) { [Windows.Forms.MessageBox]::Show(($errs -join "`r`n"), 'Settings', 0, 48) | Out-Null; return }
+        $oldHost = [string]$script:Cfg.Host; $oldPort = [int]$script:Cfg.Port
+        $script:Cfg.Host = $h; $script:Cfg.Port = $port; $script:Cfg.RefreshSeconds = $ref; $script:Cfg.Timeout = $to; $script:Cfg.DefaultSeconds = $ds
+        $script:Cfg.Logging = $F.Logging.Checked; $script:Cfg.LogDir = $F.LogDir.Text.Trim()
+        foreach ($k in @($F.Cmd.Keys)) { $script:Cfg[$k] = $F.Cmd[$k].Text.Trim() }
+        $script:Cfg.Presets = @($F.Q[0].Text, $F.Q[1].Text, $F.Q[2].Text)
+        $script:Cfg.ScrcpyUseMainAddress = $F.ScrUseMain.Checked; $script:Cfg.AdbAddress = $F.AdbAddr.Text.Trim(); $script:Cfg.PairPort = $F.PairPort.Text.Trim(); $script:Cfg.ConnectPort = $F.ConnPort.Text.Trim()
+        $script:Cfg.ScrcpyDir = $F.ScrDir.Text.Trim()
+        $script:Cfg.ZoomLink = $F.ZoomLink.Text.Trim()
+        $script:Cfg.PcZoomLink = $F.PcZoomLink.Text.Trim(); $script:Cfg.PcZoomGlobalKeys = $F.Global.Checked
+        foreach ($k in @($F.TZPath.Keys)) { $script:Cfg[$k] = $F.TZPath[$k].Text.Trim() }
+        foreach ($k in @($F.PcKey.Keys)) { $script:Cfg[$k] = $F.PcKey[$k].Text.Trim() }
+        foreach ($k in @($F.Feat.Keys)) { $script:Cfg[$k + 'Visible'] = [bool]$F.Feat[$k].Checked }
+        # CA1 / CA2 are the Zoom right / left buttons: visibility is controlled in the PC Zoom tab
+        foreach ($k in @('CA1', 'CA2')) { $script:Cfg[$k + 'Enabled'] = $true; $script:Cfg[$k + 'Type'] = 'Keys' }
+        foreach ($k in @($F.Name.Keys)) { $v = $F.Name[$k].Text.Trim(); if (-not $v) { $v = [string]$script:Defaults[$k] }; $script:Cfg[$k] = $v }
+        $script:Cfg.AutoStopEnabled = [bool]$F.AutoStop.Checked
+        foreach ($k in @('Midweek', 'Weekend')) { $script:Cfg[$k + 'Day'] = [string]$F.Day[$k].SelectedItem; $script:Cfg[$k + 'Time'] = $F.Time[$k].Text.Trim().Replace('.', ':') }
+        $script:Cfg.CustomPath = ''
+        foreach ($k in @($F.BkOpt.Keys)) { $script:Cfg[$k] = [bool]$F.BkOpt[$k].Checked }
+        $script:Cfg.MusicDir = [string]$F.MusicCustom
+        for ($i = 3; $i -le 5; $i++) { $r = $F.CA[$i - 3]; $p = 'CA' + $i; $script:Cfg[$p + 'Enabled'] = [bool]$r.En.Checked; $script:Cfg[$p + 'Label'] = $r.Label.Text.Trim(); $script:Cfg[$p + 'Type'] = [string]$r.Type.SelectedItem; $script:Cfg[$p + 'Target'] = $r.Target.Text.Trim().Trim('"'); $script:Cfg[$p + 'Args'] = $r.Args.Text.Trim(); $script:Cfg[$p + 'Dir'] = $r.Dir.Text.Trim().Trim('"') }
+        End-Fade
+        Save-Settings -Backup
+        # keep the Scrcpy launcher in sync with what was just saved
+        $sync = Update-ScrcpyLauncher
+        Apply-Settings
+        $script:Tips.SetToolTip($script:UI.ZRight, ('Moves the Zoom window to the right screen: ' + [string]$script:Cfg.CA1Target))
+        $script:Tips.SetToolTip($script:UI.ZLeft, ('Moves the Zoom window to the left screen: ' + [string]$script:Cfg.CA2Target))
+        if ($oldHost -ne $h -or $oldPort -ne $port) { $script:ConfigGeneration++; $script:PollBusy = $false; $script:ScreenPollBusy = $false; $script:LastPoll = [DateTime]::MinValue; $script:LastScreenPoll = [DateTime]::MinValue }
+        $script:Fails = 0; $script:PollNow = $true; Start-Poll
+        Write-Log 'SETTINGS' 'SAVED' ''
+        if ($sync -eq 'OK') { Set-Status 'Settings saved.' 'ok' }
+        elseif ($sync -like 'REPLACED*') { Set-Status ('Settings saved. Old ScrCpy.bat kept as ' + $sync.Substring(9)) 'ok' }
+        elseif ($sync -eq 'MISSING') { Set-Status 'Settings saved. Scrcpy is not installed in the Scrcpy folder.' 'warn' }
+        else { Set-Status ('Settings saved, but Scrcpy was NOT updated: ' + $sync) 'warn' }
+        $this.FindForm().Close()
+    }
+    $null = New-Btn $d 'Cancel' 0x2716 'Light' $Thm::Red 766 586 122 42 { $this.FindForm().Close() }
+
+    $sel = $StartTab
+    if ($sel -eq 'Advanced') { if (Unlock-Admin) { $F.Unlocked = $true } else { $sel = 'General' } }
+    if (-not $pages.Contains($sel)) { $sel = 'General' }
+    $pages[$sel].Visible = $true
+    foreach ($o in $tabButtons) { $o.Selected = ($o.Payload -eq $sel) }
+    $script:ReopenSettings = $null
+    [void]$d.ShowDialog($script:Form)
+    $d.Dispose()
+    if ($script:ReopenSettings) { $next = $script:ReopenSettings; $script:ReopenSettings = $null; Open-Settings $next }
+}
+
+
+# ================================================================ HELP & FIRST RUN
+# Online manifest is requested only when the version badge is clicked.
+# Public GitHub Releases API: includes prereleases, unlike /releases/latest.
+function Check-MeetingVersion($btn) {
+    $current = [string]$script:StageVersion
+    Write-Log 'VERSION' 'CHECK-STARTED' $current
+    Set-Status 'Checking GitHub releases...'
+    try {
+        $headers = @{ 'User-Agent'='MeetingDashboard-VersionCheck'; 'Accept'='application/vnd.github+json' }
+        $response = Invoke-RestMethod -Uri 'https://api.github.com/repos/meetingsdashboard-arch/meetingsdashboard/releases?per_page=30' -Headers $headers -TimeoutSec 15
+        $releases = @($response)
+        $best = $null; $bestKey = ''; $latest = ''
+        foreach ($release in $releases) {
+            if ($release.draft) { continue }
+            $v = ([string]$release.tag_name) -replace '^v','' -replace '-beta0*',' Beta '
+            $k = ConvertTo-StageVersionKey $v
+            if ($k -and ([string]::CompareOrdinal([string]$k,[string]$bestKey) -gt 0)) { $best=$release; $bestKey=$k; $latest=$v }
+        }
+        if (-not $best) { throw 'No published GitHub release found.' }
+        $installedKey = ConvertTo-StageVersionKey $current
+        if ([string]::CompareOrdinal([string]$bestKey,[string]$installedKey) -le 0) {
+            $btn.Flash($true)
+            Write-Log 'VERSION' 'UP-TO-DATE' ('Installed='+$current+'; Latest='+$latest)
+            Set-Status ('You are up to date (v'+$current+')') 'ok'
+            [Windows.Forms.MessageBox]::Show(('You are up to date.'+"`r`n`r`nInstalled: v"+$current+"`r`nLatest: v"+$latest),'Meeting Dashboard - Version Check',0,64) | Out-Null
+            return
+        }
+        $btn.FlashWith($Thm::Orange)
+        Write-Log 'VERSION' 'UPDATE-AVAILABLE' ('Installed='+$current+'; Latest='+$latest)
+        Set-Status ('New version available: v'+$latest) 'warn'
+        $asset = @($best.assets | Where-Object { $_.name -match '^Meeting_Dashboard_v.*_Setup\.exe$' } | Select-Object -First 1)
+        if (-not $asset) { $asset = @($best.assets | Where-Object { $_.name -match '^Meeting_Dashboard_v.*\.zip$' } | Select-Object -First 1) }
+        if (-not $asset -or -not $asset[0]) { throw 'Release has no Meeting Dashboard setup ZIP asset.' }
+        $asset = $asset[0]
+        $msg = 'A newer version is available.'+"`r`n`r`nInstalled: v"+$current+"`r`nAvailable: v"+$latest+"`r`n`r`nDownload the verified installer from GitHub?"
+        if ([Windows.Forms.MessageBox]::Show($msg,'Meeting Dashboard - Update Available',4,64) -ne 'Yes') { Write-Log 'VERSION' 'DOWNLOAD-DECLINED' $latest; return }
+        $destDir = Join-Path $env:USERPROFILE 'Downloads'
+        if (-not (Test-Path $destDir)) { $destDir = [IO.Path]::GetTempPath() }
+        $dest = Join-Path $destDir ([string]$asset.name)
+        $partial = $dest+'.download'
+        try {
+            Write-Log 'VERSION' 'DOWNLOAD-STARTED' ([string]$asset.name)
+            Invoke-WebRequest -Uri ([string]$asset.browser_download_url) -Headers $headers -OutFile $partial -UseBasicParsing -TimeoutSec 120
+            if (-not (Test-Path $partial)) { throw 'Download did not create a file.' }
+            if ([int64]$asset.size -gt 0 -and (Get-Item $partial).Length -ne [int64]$asset.size) { throw 'Downloaded file size does not match GitHub asset.' }
+            $digest = [string]$asset.digest
+            if ($digest -notmatch '^sha256:[0-9a-fA-F]{64}$') { throw 'GitHub did not provide a SHA-256 digest. Installation blocked.' }
+            $expected = $digest.Substring(7)
+            $actual = (Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash
+            if ($actual -ine $expected) { throw 'SHA-256 mismatch. Installation blocked.' }
+            if ($asset.name -like '*.exe') {
+                Move-Item -LiteralPath $partial -Destination $dest -Force
+                Write-Log 'VERSION' 'DOWNLOAD-VERIFIED' ($dest+'; SHA256='+$actual)
+                if ([Windows.Forms.MessageBox]::Show(("Verified download (SHA-256).`r`n`r`n"+$dest+"`r`n`r`nInstall now?"),'Meeting Dashboard - Ready to Install',4,64) -eq 'Yes') {
+                    Start-Process -FilePath $dest -ErrorAction Stop
+                    $script:Exiting = $true; $script:Form.Close()
+                }
+                return
+            }
+            Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+            $zip = [IO.Compression.ZipFile]::OpenRead($partial)
+            try {
+                $entries = @($zip.Entries | ForEach-Object { $_.FullName })
+                if ($entries -notcontains 'Meeting Dashboard - SETUP.vbs' -or -not (@($entries | Where-Object { $_ -like 'files/*' }).Count -gt 0)) { throw 'ZIP does not contain the expected setup structure.' }
+            } finally { $zip.Dispose() }
+            Move-Item -LiteralPath $partial -Destination $dest -Force
+            Write-Log 'VERSION' 'DOWNLOAD-VERIFIED' ($dest+'; SHA256='+$actual)
+            $text = 'Verified GitHub download (SHA-256).'+"`r`n`r`n"+$dest+"`r`n`r`nExtract and launch Setup now? Settings will be backed up by Setup before upgrade."
+            if ([Windows.Forms.MessageBox]::Show($text,'Meeting Dashboard - Ready to Install',4,64) -eq 'Yes') {
+                $unpack = Join-Path $env:TEMP ('MeetingDashboard-Update-'+[guid]::NewGuid().ToString('N'))
+                New-Item -ItemType Directory -Force -Path $unpack -ErrorAction Stop | Out-Null
+                Expand-Archive -LiteralPath $dest -DestinationPath $unpack -ErrorAction Stop
+                $installer = Join-Path $unpack 'Meeting Dashboard - SETUP.vbs'
+                if (-not (Test-Path -LiteralPath $installer)) { throw 'Extracted Setup launcher is missing.' }
+                Write-Log 'VERSION' 'SETUP-LAUNCH' $installer
+                Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wscript.exe') -ArgumentList ('"'+$installer+'"') -WorkingDirectory $unpack -ErrorAction Stop
+                $script:Form.Close()
+            } else { Write-Log 'VERSION' 'SETUP-DEFERRED' $dest }
+
+        } catch { Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue; throw }
+    } catch {
+        $btn.Flash($false)
+        Write-Log 'VERSION' 'CHECK-FAILED' $_.Exception.Message
+        Set-Status ('Version check failed: '+$_.Exception.Message) 'error'
+        [Windows.Forms.MessageBox]::Show(('Version check failed:'+"`r`n`r`n"+$_.Exception.Message),'Meeting Dashboard - Version Check',0,48) | Out-Null
+    }
+}
+
+function Show-SystemInfo {
+    $age = (Get-Date) - $script:StartedAt
+    $last = $(if ($script:LastSuccess -eq [DateTime]::MinValue) { 'Never' } else { $script:LastSuccess.ToString('yyyy-MM-dd HH:mm:ss') })
+    $dir = [string]$script:Cfg.ScrcpyDir
+    $adbVersion = 'not installed'
+    $exe = Join-Path $dir 'adb.exe'
+    if (Test-Path -LiteralPath $exe) { try { $adbVersion = (Get-Item $exe).VersionInfo.FileVersion } catch {} }
+    $details = "Meeting Dashboard v" + $script:StageVersion + "`r`nProfile: " + $script:Scope + "`r`nTablet: " + $script:Cfg.Host + ':' + $script:Cfg.Port + "`r`nStopwatch: " + $script:SwState + "`r`nLast successful HTTP: " + $last + "`r`nApplication uptime: " + [int]$age.TotalMinutes + " minutes`r`nScrcpy: " + $dir + "`r`nADB version: " + $adbVersion + "`r`nSettings: " + $script:SettingsFile
+    $d = New-Object StageUI.StageForm; $d.Text = 'Version & System Information'; $d.ClientSize = New-Object Drawing.Size((P 550),(P 365)); $d.StartPosition='CenterParent'
+    if ($script:Form.Icon) { $d.Icon = $script:Form.Icon }
+    $null = New-Label $d 'System Information' 18 12 510 38 15 'Bold'
+    $t = New-Text $d $details 18 58 510 230 $true; $t.ReadOnly=$true
+    $null = New-Btn $d 'Copy System Info' 0x1F4CB 'Filled' $Thm::Blue 18 300 190 42 { [Windows.Forms.Clipboard]::SetText($t.Text); $this.Flash($true) }
+    $null = New-Btn $d 'Open Logs' 0x1F4C2 'Light' $Thm::Blue 220 300 150 42 { Open-Logs }
+    $null = New-Btn $d 'Close' 0x2716 'Light' $Thm::Red 382 300 150 42 { $this.FindForm().Close() }
+    [void]$d.ShowDialog($script:Form); $d.Dispose()
+}
+function Show-Guide([string]$Title, [object[]]$Topics) {
+    $d = New-Object StageUI.StageForm; $d.Text = $Title; $d.ClientSize = New-Object Drawing.Size((P 670), (P 440)); $d.StartPosition = 'CenterParent'
+    if ($script:Form.Icon) { $d.Icon = $script:Form.Icon }
+    $script:HelpIndex = 0
+    $null = New-Label $d $Title 24 14 620 36 16 'Bold'
+    $head = New-Label $d '' 24 70 620 34 13 'Bold' $Thm::Blue
+    $body = New-Label $d '' 24 112 620 220 11 'Regular' $null 'TopLeft'
+    $counter = New-Label $d '' 24 340 260 24 9 'Regular' $Thm::Muted
+    $show = { $head.Text = $Topics[$script:HelpIndex][0]; $body.Text = $Topics[$script:HelpIndex][1]; $counter.Text = ([string]($script:HelpIndex + 1)) + ' / ' + $Topics.Count }
+    $null = New-Btn $d 'Previous' 0x25C0 'Light' $Thm::Blue 24 382 150 40 { if ($script:HelpIndex -gt 0) { $script:HelpIndex-- }; & $show }
+    $null = New-Btn $d 'Next' 0x25B6 'Filled' $Thm::Blue 182 382 150 40 { if ($script:HelpIndex -lt ($Topics.Count - 1)) { $script:HelpIndex++ }; & $show }
+    $null = New-Btn $d 'Back' 0x2716 'Light' $Thm::Red 494 382 150 40 { $this.FindForm().Close() }
+    & $show; [void]$d.ShowDialog(); $d.Dispose()
+}
+function Show-Help {
+    $d = New-Object StageUI.StageForm; $d.Text = 'Meeting Dashboard - Info'; $d.ClientSize = New-Object Drawing.Size((P 520), (P 220)); $d.StartPosition = 'CenterParent'
+    if ($script:Form.Icon) { $d.Icon = $script:Form.Icon }
+    $null = New-Label $d 'Choose a guide' 24 18 470 34 15 'Bold'
+    $null = New-Btn $d "Setup Guide`nfirst-time configuration" 0x2699 'Tile' $Thm::Purple 24 66 228 90 {
+        Show-Guide 'Setup Guide' @(
+            @('1. Tablet', 'Install MacroDroid with the dashboard macros. HTTP port is usually 8080.'),
+            @('2. Connection', 'Settings > General: enter the tablet IP and port. Press Test Connection.'),
+            @('3. Tablet screen', "Settings > Scrcpy: follow the guide on that page.`r`nPair once, then Connect, Test and Save."),
+            @('4. Zoom', 'Settings > PC Zoom / Tablet Zoom: paste the meeting link and enable the buttons you use.'),
+            @('5. Music', 'Settings > Media: choose the MP3 folder.'),
+            @('6. Backup', 'Settings > Backup & Restore: press Backup Now.'))
+    }
+    $null = New-Btn $d "User Guide`nduring the meeting" 0x25B6 'Tile' $Thm::Blue 268 66 228 90 {
+        Show-Guide 'User Guide' @(
+            @('Before the meeting', 'Check that the top bar shows Connected.'),
+            @('Stopwatch', 'Use Start, Stop and Reset.'),
+            @('Messages', 'Press a quick message, or type one, to show it to the speaker.'),
+            @('Zoom', "Connect Zoom joins the meeting.`r`nZoom to Right / Left moves the Zoom window to the other screen."),
+            @('Music and screen', 'Play All plays the songs non-stop until Stop. Tablet Screen mirrors the tablet on this PC.'),
+            @('Problems', "Not connected: check Wi-Fi and press Test Connection.`r`nNo tablet screen: the Wireless debugging port may have changed."))
+    }
+    $null = New-Btn $d 'Close' 0x2716 'Light' $Thm::Red 346 170 150 36 { $this.FindForm().Close() }
+    [void]$d.ShowDialog($script:Form); $d.Dispose()
+}
+function Show-FirstRun {
+    $d = New-Object StageUI.StageForm; $d.Text = 'Meeting Dashboard - Initial Configuration'
+    $d.ClientSize = New-Object Drawing.Size((P 670), (P 452)); $d.StartPosition = 'CenterParent'
+    $d.FormBorderStyle = 'FixedSingle'; $d.MaximizeBox = $false; $d.MinimizeBox = $false
+    if ($script:Form.Icon) { $d.Icon = $script:Form.Icon }
+    $null = New-Label $d 'Initial Configuration Wizard' 18 10 630 40 16 'Bold'
+    $null = New-Label $d '1. Tablet HTTP connection' 18 58 600 26 12 'Bold' $Thm::Blue
+    $null = New-Label $d 'Tablet IP / Hostname' 18 94 150 28
+    $hostBox = New-Text $d ([string]$script:Cfg.Host) 170 94 300 28
+    $null = New-Label $d 'Port' 486 94 44 28
+    $portBox = New-Text $d ([string]$script:Cfg.Port) 532 94 116 28
+    $saveConn = {
+        $port = 0
+        if (-not [int]::TryParse($portBox.Text.Trim(), [ref]$port) -or $port -lt 1 -or $port -gt 65535 -or $hostBox.Text.Trim() -notmatch '^[a-zA-Z0-9.-]+$') {
+            [Windows.Forms.MessageBox]::Show('Enter a valid hostname/IP and TCP port.', 'Setup', 0, 48) | Out-Null; return $false
+        }
+        $script:Cfg.Host = $hostBox.Text.Trim(); $script:Cfg.Port = $port; Save-Settings
+        $script:ConfigGeneration++; $script:PollBusy = $false; $script:LastPoll = [DateTime]::MinValue; $script:Fails = 0
+        Set-Connection 'checking' ''; $script:PollNow = $true; Start-Poll
+        return $true
+    }
+    $null = New-Btn $d 'Save & Reconnect' 0x1F504 'Filled' $Thm::Blue 18 136 200 40 { if (& $saveConn) { $this.Flash($true) } }
+    $connResult = New-Label $d 'Not tested yet.' 18 182 630 26 10 'Bold' $Thm::Muted
+    $null = New-Btn $d 'Test Connection' 0x2714 'Light' $Thm::Teal 226 136 196 40 {
+        if (-not (& $saveConn)) { return }
+        Test-Tablet $this $connResult
+    }
+    $null = New-Line $d 18 216 630
+    $null = New-Label $d '2. Test a real speaker message' 18 224 600 26 12 'Bold' $Thm::Blue
+    $null = New-Label $d 'This sends a visible TEST message to the tablet for 10 seconds.' 18 252 625 24 9.5
+    $script:WizMsgLabel = New-Label $d 'Not sent yet.' 18 326 630 26 10 'Bold' $Thm::Muted
+    $null = New-Btn $d 'Send TEST Message' 0x2709 'Filled' $Thm::Blue 18 280 210 40 {
+        if (-not (& $saveConn)) { return }
+        $script:PendingHide = 10; $script:HideTimer.Stop()
+        $script:WizMsgLabel.Text = 'Sending...'; $script:WizMsgLabel.ForeColor = $Thm::Orange
+        Invoke-Tablet 'ShowPath' "TEST - Meeting Dashboard`nConnection successful" $this {
+            param($r)
+            $script:HideTimer.Interval = 10000; $script:HideTimer.Start()
+            try { $script:WizMsgLabel.Text = ('Succeeded - the tablet accepted the message (HTTP ' + $r.Code + ', ' + $r.Ms + ' ms). Check the tablet screen.'); $script:WizMsgLabel.ForeColor = $Thm::Green } catch {}
+        } {
+            param($err)
+            try { $script:WizMsgLabel.Text = ('Failed - ' + $err); $script:WizMsgLabel.ForeColor = $Thm::Red } catch {}
+        }
+    }
+    $null = New-Btn $d 'Hide Test Message' 0x2716 'Light' $Thm::Red 236 280 210 40 { $script:HideTimer.Stop(); Invoke-Tablet 'HidePath' $null $this $null }
+    $null = New-Line $d 18 360 630
+    $null = New-Label $d '3. Continue setup in Settings > Scrcpy / PC Zoom if needed.' 18 366 620 24 10 'Bold'
+    $null = New-Btn $d 'Open Scrcpy Settings' 0x1F5A5 'Light' $Thm::Blue 18 398 226 42 { $this.FindForm().Close(); Open-Settings 'Scrcpy' }
+    $null = New-Btn $d 'Finish' 0x2714 'Filled' $Thm::Green 494 398 154 42 { $this.FindForm().Close() }
+    [void]$d.ShowDialog($script:Form); $d.Dispose()
+}
+
+# ================================================================ TIMERS & RUN
+$script:HideTimer = New-Object Windows.Forms.Timer
+$script:HideTimer.Add_Tick({ $script:HideTimer.Stop(); Invoke-Tablet 'HidePath' $null $null $null })
+
+$script:Pump = New-Object Windows.Forms.Timer
+$script:Pump.Interval = 50
+$script:Pump.Add_Tick({
+    if ($script:Jobs.Count -eq 0) { return }
+    foreach ($j in @($script:Jobs)) {
+        if (-not $j.Handle.IsCompleted) { continue }
+        [void]$script:Jobs.Remove($j)
+        $out = $null
+        try { $out = $j.PS.EndInvoke($j.Handle) } catch { $out = $null }
+        try { $j.PS.Dispose() } catch {}
+        $first = $null
+        if ($out -and $out.Count -gt 0) { $first = $out[$out.Count - 1] }
+        if ($j.Done) { try { & $j.Done $first $j.Ctx } catch { Write-Log 'UI' 'ERROR' $_.Exception.Message } }
+    }
+})
+
+$script:Clock = New-Object Windows.Forms.Timer
+$script:Clock.Interval = 1000
+$script:Clock.Add_Tick({
+    $now = [DateTime]::UtcNow
+    # smooth local ticking between polls - the tablet value always wins on the next poll
+    if ($script:SwState -eq 'running' -and $script:SwSec -ge 0) {
+        $extra = [int][Math]::Floor(($now - $script:SwSync).TotalSeconds)
+        if ($extra -le 15) { $script:UI.Clock.Text = Format-Elapsed ($script:SwSec + $extra) }
+    }
+    if ($script:PollNow -or ($now - $script:LastPoll).TotalSeconds -ge [int]$script:Cfg.RefreshSeconds) { $script:PollNow = $false; Start-Poll }
+    Update-AutoStopChip
+    # 1 = stopped, 8 = ended, 10 = ready (file could not play): go to the next song
+    if ($script:Media -and $script:MediaWasPlaying -and ($now - $script:MediaStarted).TotalSeconds -ge 3 -and @(1, 8, 10) -contains [int]$script:Media.playState) {
+        $script:MediaIndex++; Play-MediaTrack
+    }
+    # Screen status auto-poll disabled: avoids extra MacroDroid HTTP load
+    if ($script:Cfg.PcZoomEnabled -and ($now - $script:Zoom.LastProbe).TotalSeconds -ge 4) { Start-ZoomProbe }
+    foreach ($it in @($script:Schedules)) {
+        if ($it.Due -le (Get-Date)) {
+            [void]$script:Schedules.Remove($it); Refresh-Schedules
+            $script:PendingHide = [int]$it.Secs; $script:HideTimer.Stop()
+            Invoke-Tablet 'ShowPath' ([string]$it.Text) $script:UI.Send { if ($script:PendingHide -gt 0) { $script:HideTimer.Interval = $script:PendingHide * 1000; $script:HideTimer.Start() } }
+            Write-Log 'SCHEDULE' 'SENT' $it.Text
+        }
+    }
+})
+
+$form.Add_KeyDown({
+    if ($_.Control -and $_.KeyCode -eq 'Return') { $_.SuppressKeyPress = $true; if ($script:Cfg.MSGSendVisible) { Send-Now $script:UI.Send } }
+})
+$form.Add_Shown({
+    Set-SwPill 'unknown'; Set-ScreenCheck 'reset' ''; Set-TestResult 'none' ''
+    Apply-Settings
+    $script:Pump.Start(); $script:Clock.Start(); $script:FocusTimer.Start(); $script:FadeTimer.Start()
+    $script:PollNow = $true
+    Write-Log 'APP' 'START' ('v' + $script:StageVersion + ' ' + $script:Scope)
+    Set-Status ('Ready - ' + $script:Scope + ' profile')
+    if ($env:STAGE_FIRST_RUN -eq '1') { $script:Form.BeginInvoke([Action]{ Show-FirstRun }) | Out-Null }
+})
+$form.Add_FormClosing({
+    $script:Clock.Stop(); $script:Pump.Stop(); $script:HideTimer.Stop(); $script:FadeTimer.Stop(); End-Fade
+    try { $script:Media.controls.stop(); $script:Media.close() } catch {}
+    Write-Log 'APP' 'EXIT' ''
+})
+
+Set-SwPill 'unknown'; Set-TestResult 'none' ''
+Apply-Settings
+[void]$form.ShowDialog()
+try { $script:Mutex.ReleaseMutex() } catch {}
+[Environment]::Exit(0)
