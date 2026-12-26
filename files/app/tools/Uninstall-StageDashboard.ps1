@@ -60,6 +60,11 @@ if (-not $Elevated -and -not $SkipBackup -and $Scope -in @('Current', 'All') -an
     }
 }
 
+# "Start with Windows" entry of this user
+if (-not $Elevated -and $Scope -in @('Current', 'All')) {
+    Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name ('MeetingDashboard_' + $Scope) -ErrorAction SilentlyContinue
+}
+
 # Per-user data is removed in the user's own context (before elevation).
 if ($DeleteData -and $t.Data -and (Test-Path -LiteralPath $t.Data)) {
     try { Remove-Item -LiteralPath $t.Data -Recurse -Force } catch {}

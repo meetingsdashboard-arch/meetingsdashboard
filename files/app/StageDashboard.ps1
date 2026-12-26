@@ -44,7 +44,10 @@ $script:Defaults = [ordered]@{
     SWClockVisible = $true; SWStartVisible = $true; SWPauseVisible = $true; SWResetVisible = $true
     MSGSendVisible = $true; MSGHideVisible = $true; MSGQ1Visible = $true; MSGQ2Visible = $true; MSGQ3Visible = $true; MSGScheduledVisible = $true; MSGEditVisible = $true
     TCOnVisible = $true; TCOffVisible = $true; TCShowVisible = $true; TCCheckVisible = $true
-    MPPlayVisible = $true; MPPauseVisible = $true; MPStopVisible = $true
+    MPPlayVisible = $true; MPPauseVisible = $false; MPStopVisible = $true
+    SecStopwatchVisible = $true; SecMessagesVisible = $true; SecTabletVisible = $true; SecTabletZoomVisible = $true; SecPcZoomVisible = $true; SecMediaVisible = $true; SecCustomVisible = $true
+    AutoStartEnabled = $false; AutoStartMinutes = 15
+    StartWithWindows = $true; KeepAwake = $true; CheckUpdates = $true
     TitleStopwatch = 'Stopwatch'; TitleMessages = 'Messages'; TitleTablet = 'Tablet Control'; TitleTabletZoom = 'Tablet Zoom Control'; TitlePcZoom = 'PC Zoom Control'; TitleMedia = 'Sing Out Joyfully—Meetings'; TitleCustom = 'Custom Actions'
     SWStartName = 'Start'; SWPauseName = 'Pause'; SWResetName = 'Reset'
     MSGSendName = 'Send Message'; MSGHideName = 'Hide Message'; MSGScheduledName = 'Scheduled'; MSGEditName = 'Edit'
@@ -61,6 +64,8 @@ $script:Defaults = [ordered]@{
     CA4Enabled = $false; CA4Label = 'Custom Action 2'; CA4Type = 'Application'; CA4Target = ''; CA4Args = ''; CA4Dir = ''
     CA5Enabled = $false; CA5Label = 'Custom Action 3'; CA5Type = 'Application'; CA5Target = ''; CA5Args = ''; CA5Dir = ''
 }
+# true only for a brand new installation (no settings saved yet)
+$script:FreshInstall = -not (Test-Path -LiteralPath $script:SettingsFile)
 function Import-AppSettings {
     $script:Cfg = [ordered]@{}
     foreach ($k in $script:Defaults.Keys) { $script:Cfg[$k] = $script:Defaults[$k] }
@@ -609,6 +614,7 @@ Place $logo 12 5 32 32
 $form.Controls.Add($logo)
 $ver = New-Btn $form ('v' + $script:StageVersion) 0 'Filled' $Thm::Blue 52 8 106 26 { Check-MeetingVersion $this }
 $ver.TextSize = 9; $ver.Radius = 13
+$U.Version = $ver
 $tips.SetToolTip($ver, 'Check for a newer version')
 $U.Help = New-Btn $form 'Info' 0x2139 'Light' $Thm::Blue 170 6 80 30 { Show-Help }
 $U.Help.IconSize = 14; $U.Help.TextSize = 9.5
@@ -866,9 +872,14 @@ $U.MediaAll = New-Btn $music 'Play All' 0x25B6 'Light' $Thm::Green 12 68 150 30 
 $U.MediaPause = New-Btn $music 'Pause/Resume' 0x23F8 'Light' $Thm::Orange 170 68 150 30 { Toggle-MediaPause }
 $U.MediaStop = New-Btn $music 'Stop' 0x23F9 'Light' $Thm::Red 328 68 150 30 { Stop-Media }
 $U.MediaButtons = @($U.MediaAll,$U.MediaPause,$U.MediaStop)
-$U.MediaTimer = New-Btn $music '' 0 'Light' $Thm::Orange 338 31 150 20 { Open-Settings 'Media' }
-$U.MediaTimer.TextSize = 8
-$tips.SetToolTip($U.MediaTimer, 'Automatic stop before the meeting (Settings > Media)')
+$U.MediaTimer = New-Btn $music 'Set auto stop' 0x23F1 'Filled' $Thm::Orange 318 53 170 30 {
+    $script:PreCheckAutoStop = -not (Test-AutoStopReady)
+    Open-Settings 'Media'
+}
+$U.MediaTimer.TextSize = 9; $U.MediaTimer.IconSize = 10
+$U.AutoNarrow = $false
+$script:PreCheckAutoStop = $false
+$tips.SetToolTip($U.MediaTimer, 'Automatic stop at meeting start - click to set the times')
 $script:MediaTitle = ''
 # Title from the MP3 tags (ID3); falls back to the file name without .mp3
 function Get-TrackTitle($track) {
@@ -893,6 +904,8 @@ function Start-Media {
     $tracks = @(Get-ShuffledTracks '')
     if (-not $tracks.Count) { $script:UI.MediaStatus.Text = 'No MP3 files - Settings > Media > Open Music Folder'; Write-Log 'MEDIA' 'EMPTY' $script:MusicDir; return }
     $script:MediaTracks = $tracks; $script:MediaIndex = 0
+    # always start at full player volume (the hall volume is set on the amplifier)
+    try { $script:Media.settings.volume = 100 } catch {}
     Play-MediaTrack
     Write-Log 'MEDIA' 'PLAY-ALL' ('Tracks: ' + $tracks.Count)
 }
@@ -925,39 +938,79 @@ function Stop-Media {
 
 # ---- automatic stop before the meeting: 30 s fade out + countdown popup
 $script:FadeSeconds = 30
-$script:FadeDue = $null; $script:FadeVolume = 100; $script:SkipDue = $null; $script:Popup = $null
-# Next stop time of today, or $null.
-function Get-NextStop {
-    if (-not $script:Cfg.AutoStopEnabled) { return $null }
-    $now = Get-Date; $best = $null
-    $today = [string]$now.DayOfWeek
-    $weekend = ($today -eq 'Saturday' -or $today -eq 'Sunday')
-    foreach ($kind in @('Midweek', 'Weekend')) {
-        $day = [string]$script:Cfg[$kind + 'Day']
-        if ($day -eq 'Monday - Friday') { $match = -not $weekend }
-        elseif ($day -eq 'Saturday - Sunday') { $match = $weekend }
-        else { $match = ($day -eq $today) }
-        if (-not $match) { continue }
-        if (([string]$script:Cfg[$kind + 'Time']) -notmatch '^\s*([01]?\d|2[0-3])[:.]([0-5]\d)\s*$') { continue }
-        $due = $now.Date.AddHours([int]$Matches[1]).AddMinutes([int]$Matches[2])
-        if ($due -gt $now -and ($null -eq $best -or $due -lt $best)) { $best = $due }
+$script:FadeDue = $null; $script:FadeVolume = 100; $script:SkipDue = $null; $script:PlusDue = $null; $script:Popup = $null
+$script:AutoStartDone = $null
+# First meeting start after now, looking at most $Days days ahead (0 = today only), or $null.
+function Get-NextMeeting([int]$Days = 0) {
+    $now = Get-Date
+    for ($d = 0; $d -le $Days; $d++) {
+        $date = $now.Date.AddDays($d); $best = $null
+        $dayName = [string]$date.DayOfWeek
+        $weekend = ($dayName -eq 'Saturday' -or $dayName -eq 'Sunday')
+        foreach ($kind in @('Midweek', 'Weekend')) {
+            $day = [string]$script:Cfg[$kind + 'Day']
+            if ($day -eq 'Monday - Friday') { $match = -not $weekend }
+            elseif ($day -eq 'Saturday - Sunday') { $match = $weekend }
+            else { $match = ($day -eq $dayName) }
+            if (-not $match) { continue }
+            if (([string]$script:Cfg[$kind + 'Time']) -notmatch '^\s*([01]?\d|2[0-3])[:.]([0-5]\d)\s*$') { continue }
+            $due = $date.AddHours([int]$Matches[1]).AddMinutes([int]$Matches[2])
+            if ($due -gt $now -and ($null -eq $best -or $due -lt $best)) { $best = $due }
+        }
+        if ($null -ne $best) { return $best }
     }
-    return $best
+    return $null
+}
+# Auto stop is usable: turned on and at least one meeting time entered.
+function Test-AutoStopReady { [bool]($script:Cfg.AutoStopEnabled -and (([string]$script:Cfg.MidweekTime).Trim() -or ([string]$script:Cfg.WeekendTime).Trim())) }
+# Next stop time of today (a "+1 min" delay wins), or $null.
+function Get-NextStop {
+    if (-not (Test-AutoStopReady)) { return $null }
+    if ($null -ne $script:PlusDue -and $script:PlusDue -gt (Get-Date)) { return $script:PlusDue }
+    return (Get-NextMeeting 0)
 }
 function Update-AutoStopChip {
     $u = $script:UI
     if (-not $u.MediaTimer) { return }
-    $due = Get-NextStop
-    $show = ($null -ne $due -and $u.MediaToggle.Checked)
-    if ($show) {
-        if ($due -eq $script:SkipDue) { $u.MediaTimer.Text = 'Auto stop off today' }
-        else {
+    $narrow = [bool]$u.AutoNarrow
+    $kind = 'Light'; $color = $Thm::Orange
+    if (-not (Test-AutoStopReady)) {
+        $kind = 'Filled'
+        $text = $(if ($narrow) { 'Set time' } else { 'Set auto stop  ' + [char]0x203A })
+    } else {
+        $due = Get-NextStop
+        if ($null -eq $due) {
+            $color = $Thm::Gray
+            $next = Get-NextMeeting 7
+            if ($null -eq $next) { $text = 'Auto stop' }
+            else {
+                $dn = $next.ToString('ddd', [Globalization.CultureInfo]::InvariantCulture) + ' ' + $next.ToString('HH:mm')
+                $text = $(if ($narrow) { $dn } else { 'Next: ' + $dn })
+            }
+        } elseif ($due -eq $script:SkipDue) {
+            $color = $Thm::Gray; $text = $(if ($narrow) { 'Off today' } else { 'Auto stop off today' })
+        } else {
             $left = [int][Math]::Ceiling(($due - (Get-Date)).TotalSeconds)
-            $u.MediaTimer.Text = 'Stop ' + $due.ToString('HH:mm') + '  -  ' + (Format-Elapsed $left)
+            if ($left -le 3600) { $text = $(if ($narrow) { 'in ' + (Format-Elapsed $left) } else { $due.ToString('HH:mm') + '  -  in ' + (Format-Elapsed $left) }) }
+            else { $text = $(if ($narrow) { 'Auto ' } else { 'Auto at ' }) + $due.ToString('HH:mm') }
         }
     }
-    $u.MediaTimer.Visible = $show
-    $u.MediaStatus.Width = P $(if ($show) { 320 } else { 472 })
+    if ($u.MediaTimer.Text -ne $text) { $u.MediaTimer.Text = $text }
+    if ([string]$u.MediaTimer.Kind -ne $kind) { $u.MediaTimer.Kind = [StageUI.BtnKind]$kind }
+    if ($u.MediaTimer.BaseColor -ne $color) { $u.MediaTimer.BaseColor = $color }
+    if ($u.MediaToggle -and $u.MediaToggle.Checked) { $u.MediaTimer.Visible = $true }
+}
+# Starts the music AutoStartMinutes before a meeting, once per meeting.
+function Step-AutoStart {
+    if (-not $script:Cfg.AutoStartEnabled -or -not $script:Cfg.SecMediaVisible -or -not $script:Cfg.ShowMedia) { return }
+    $due = Get-NextMeeting 0
+    if ($null -eq $due -or $due -eq $script:AutoStartDone) { return }
+    $left = ($due - (Get-Date)).TotalSeconds
+    if ($left -gt ([int]$script:Cfg.AutoStartMinutes * 60) -or $left -le $script:FadeSeconds) { return }
+    $script:AutoStartDone = $due
+    if ($script:MediaWasPlaying) { return }
+    Write-Log 'MEDIA' 'AUTOSTART' ('Meeting at ' + $due.ToString('HH:mm'))
+    Start-Media
 }
 function Close-Countdown {
     if ($script:Popup -and -not $script:Popup.IsDisposed) { $script:Popup.Hide() }
@@ -970,24 +1023,47 @@ function End-Fade {
     }
     Close-Countdown
 }
+function Update-Countdown([double]$left) {
+    if (-not $script:Popup -or $script:Popup.IsDisposed) { return }
+    $color = $(if ($left -le 10) { $Thm::Red } else { $Thm::Orange })
+    $script:PopupCount.Text = [string][int][Math]::Ceiling($left)
+    $script:PopupCount.ForeColor = $color
+    $script:PopupBar.BackColor = $color
+    $script:PopupBar.Width = P (296 * [Math]::Max(0.0, [Math]::Min(1.0, $left / $script:FadeSeconds)))
+}
 function Show-Countdown {
-    if ($script:Popup -and -not $script:Popup.IsDisposed) { $script:Popup.Show(); return }
+    $title = 'Meeting at ' + $script:FadeDue.ToString('HH:mm') + ' - music stops in'
+    if ($script:FadeDue -eq $script:PlusDue) { $title = 'Delayed start - music stops in' }
+    if ($script:Popup -and -not $script:Popup.IsDisposed) { $script:PopupTitle.Text = $title; $script:Popup.Show(); return }
     $p = New-Object StageUI.PopupForm
     $p.Text = 'Meeting starts soon'
     $p.FormBorderStyle = 'FixedToolWindow'; $p.ControlBox = $false; $p.ShowInTaskbar = $false; $p.TopMost = $true
-    $p.ClientSize = New-Object Drawing.Size((P 320), (P 172))
+    $p.ClientSize = New-Object Drawing.Size((P 324), (P 190))
     $p.StartPosition = 'Manual'
     $area = [Windows.Forms.Screen]::FromControl($script:Form).WorkingArea
     $p.Location = New-Object Drawing.Point(($area.Left + [int](($area.Width - $p.Width) / 2)), ($area.Top + [int](($area.Height - $p.Height) / 2)))
-    $null = New-Label $p 'Music stops in' 0 8 320 24 12 'Bold' $null 'MiddleCenter'
-    $script:PopupCount = New-Label $p '30' 0 34 320 72 44 'Bold' $Thm::Orange 'MiddleCenter'
-    $null = New-Btn $p 'Keep playing' 0x25B6 'Light' $Thm::Green 12 118 144 40 { $script:SkipDue = $script:FadeDue; Write-Log 'MEDIA' 'AUTOSTOP-CANCELLED' ''; End-Fade }
-    $null = New-Btn $p 'Stop now' 0x23F9 'Filled' $Thm::Red 164 118 144 40 { $script:SkipDue = $script:FadeDue; Stop-Media }
+    $script:PopupTitle = New-Label $p $title 0 8 324 24 11 'Bold' $null 'MiddleCenter'
+    $script:PopupCount = New-Label $p '30' 0 34 324 72 44 'Bold' $Thm::Orange 'MiddleCenter'
+    $track = New-Object Windows.Forms.Panel
+    $track.BackColor = [Drawing.Color]::FromArgb(232, 236, 243)
+    Place $track 14 112 296 9; $p.Controls.Add($track)
+    $script:PopupBar = New-Object Windows.Forms.Panel
+    $script:PopupBar.BackColor = $Thm::Orange
+    Place $script:PopupBar 0 0 296 9; $track.Controls.Add($script:PopupBar)
+    $null = New-Btn $p 'Keep playing' 0x25B6 'Light' $Thm::Green 10 134 134 44 { $script:SkipDue = $script:FadeDue; Write-Log 'MEDIA' 'AUTOSTOP-CANCELLED' ''; End-Fade }
+    $null = New-Btn $p '+1 min' 0 'Light' $Thm::Blue 147 134 68 44 {
+        if ($null -eq $script:FadeDue) { return }
+        $script:PlusDue = $script:FadeDue.AddMinutes(1)
+        Write-Log 'MEDIA' 'AUTOSTOP-DELAYED' $script:PlusDue.ToString('HH:mm')
+        End-Fade
+    }
+    $null = New-Btn $p 'Stop now' 0x23F9 'Filled' $Thm::Red 218 134 96 44 { $script:SkipDue = $script:FadeDue; Stop-Media }
     $script:Popup = $p
     $p.Show()
 }
 function Step-AutoStop {
     if ($null -eq $script:FadeDue) {
+        Step-AutoStart
         if (-not $script:MediaWasPlaying) { return }
         $due = Get-NextStop
         if ($null -eq $due -or $due -eq $script:SkipDue -or ($due - (Get-Date)).TotalSeconds -gt $script:FadeSeconds) { return }
@@ -999,7 +1075,7 @@ function Step-AutoStop {
     $left = ($script:FadeDue - (Get-Date)).TotalSeconds
     if ($left -le 0) { Stop-Media; Write-Log 'MEDIA' 'AUTOSTOP' ''; Set-Status 'Music stopped automatically for the meeting.' 'ok'; return }
     try { $script:Media.settings.volume = [int][Math]::Ceiling($script:FadeVolume * [Math]::Min(1.0, $left / $script:FadeSeconds)) } catch {}
-    if ($script:Popup) { $script:PopupCount.Text = [string][int][Math]::Ceiling($left) }
+    Update-Countdown $left
 }
 $script:FadeTimer = New-Object Windows.Forms.Timer
 $script:FadeTimer.Interval = 250
@@ -1093,6 +1169,9 @@ function Invoke-CustomAction([int]$n, $btn) {
 
 # ---- status bar
 $script:StatusLabel = New-Label $form 'Ready' 14 876 492 22 9 'Regular' $Thm::Muted
+$script:UpdateText = ''
+$U.Update = New-Btn $form 'Update' 0x2B07 'Light' $Thm::Orange 376 876 132 26 { Check-MeetingVersion $script:UI.Version }
+$U.Update.TextSize = 9; $U.Update.IconSize = 10; $U.Update.Visible = $false
 
 # ---- Settings right-click menu
 $advancedMenu = New-Object Windows.Forms.ContextMenuStrip
@@ -1145,6 +1224,25 @@ function Get-SectionParts([string]$Name) {
         'Custom' { return @{ Buttons = @(3..5 | Where-Object { $script:Cfg['CA' + $_ + 'Enabled'] -and $script:Cfg['CA' + $_ + 'Target'] } | ForEach-Object { $u.CA[$_ - 1] }) } }
     }
 }
+# Play All | Pause/Resume | Stop + auto stop (Stop and the clock look like one two-part button)
+function Set-MediaRow([int]$y) {
+    $u = $script:UI
+    $play = Test-Feature 'MPPlay'; $pause = Test-Feature 'MPPause'; $stop = Test-Feature 'MPStop'
+    $u.AutoNarrow = ($pause -and $play)
+    $widths = @()
+    if ($play) { $widths += ,@($u.MediaAll, $(if ($pause) { 132 } else { 190 })) }
+    if ($pause) { $widths += ,@($u.MediaPause, 132) }
+    $x = 12
+    foreach ($it in $widths) { Place $it[0] $x $y $it[1] 30; $it[0].Visible = $true; $x += $it[1] + 6 }
+    $rest = 488 - $x
+    if ($stop) {
+        $sw = $(if ($u.AutoNarrow) { 84 } elseif ($widths.Count) { 110 } else { 236 })
+        Place $u.MediaStop $x $y $sw 30; $u.MediaStop.Visible = $true
+        $x += $sw - 1; $rest = 488 - $x
+    }
+    Place $u.MediaTimer $x $y $rest 30
+    Update-AutoStopChip
+}
 # Positions the controls of one open section and returns the card height.
 function Set-SectionContent([string]$Name, $parts) {
     $u = $script:UI
@@ -1173,10 +1271,10 @@ function Set-SectionContent([string]$Name, $parts) {
             if ($items.Count) { Set-Row $items $y 30; $y += 33 }
         }
         'Media' {
-            Place $u.MediaStatus 14 ($y + 1) 320 18; $u.MediaStatus.Visible = $true
-            Place $u.MediaTimer 338 $y 150 22
-            Update-AutoStopChip
-            $y = Set-Flow $parts.Buttons ($y + 24) 3
+            Place $u.MediaStatus 14 ($y + 1) 474 18; $u.MediaStatus.Visible = $true
+            $y += 22
+            Set-MediaRow $y
+            $y += 33
         }
         'Tablet' { $y = Set-Flow $parts.Buttons $y 4 }
         'Custom' { if ($parts.Buttons.Count) { $y = Set-Flow $parts.Buttons $y 3 } else { $y = Set-Flow @($u.CAAdd) $y 1 } }
@@ -1209,7 +1307,7 @@ function Update-MainLayout {
             @('Custom', $script:UI.CACard, $script:SectionToggles['Custom']))) {
             $name = $entry[0]; $card = $entry[1]; $toggle = $entry[2]
             $parts = Get-SectionParts $name
-            if (-not (Test-SectionHasContent $name $parts)) { $card.Visible = $false; continue }
+            if (-not $script:Cfg['Sec' + $name + 'Visible'] -or -not (Test-SectionHasContent $name $parts)) { $card.Visible = $false; continue }
             $card.Visible = $true
             $card.HeaderHeight = 26
             foreach ($child in @($card.Controls)) { if ($child -ne $toggle) { $child.Visible = $false } }
@@ -1219,8 +1317,15 @@ function Update-MainLayout {
             Place $card 10 $top 500 $height
             $top += $height + 3
         }
-        Place $script:StatusLabel 14 $top 492 20
-        $need = P ($top + 23)
+        $u2 = $script:UI
+        if ($script:UpdateText) {
+            Place $script:StatusLabel 14 $top 356 26
+            Place $u2.Update 376 $top 132 26; $u2.Update.Visible = $true
+            $need = P ($top + 29)
+        } else {
+            Place $script:StatusLabel 14 $top 492 20
+            $need = P ($top + 23)
+        }
         $area = [Windows.Forms.Screen]::FromControl($f).WorkingArea
         $max = $area.Height - (P 40)
         if ($need -le $max) {
@@ -1430,6 +1535,14 @@ function Unlock-Admin {
     [Windows.Forms.MessageBox]::Show('Wrong password.', 'Admin', 0, 48) | Out-Null
     return $false
 }
+# Header switch of a section ON
+function Set-SectionOpen([string]$name) {
+    switch ($name) {
+        'TabletZoom' { $script:Cfg.TabletZoomEnabled = $true }
+        'PcZoom' { $script:Cfg.PcZoomEnabled = $true }
+        default { $script:Cfg['Show' + $name] = $true }
+    }
+}
 function Open-Settings([string]$StartTab = 'General') {
     $d = New-Object StageUI.StageForm
     $d.Text = 'Settings - Meeting Dashboard (' + $script:Scope + ' profile)'
@@ -1474,6 +1587,15 @@ function Open-Settings([string]$StartTab = 'General') {
         $F.Feat[$key] = $c
     }
 
+    $F.Sec = @{}
+    function SecChk($pg, [string]$name, $x, $y, $w) {
+        $c = New-Object Windows.Forms.CheckBox
+        $c.Text = 'Show on main window'; $c.Checked = [bool]$script:Cfg['Sec' + $name + 'Visible']; $c.BackColor = [Drawing.Color]::White
+        $c.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Bold)
+        Place $c $x $y $w 24; $pg.Controls.Add($c); $c.BringToFront()
+        $F.Sec[$name] = $c
+    }
+
     $F.Name = @{}
     function Nam($pg, [string]$key, $x, $y, $w) { $F.Name[$key] = New-Text $pg (Get-Name $key) $x $y $w 26 }
 
@@ -1488,7 +1610,7 @@ function Open-Settings([string]$StartTab = 'General') {
     $F.Refresh = New-Text $pg ([string]$script:Cfg.RefreshSeconds) 180 84 90 28
     $null = New-Label $pg 'HTTP timeout (ms)' 300 84 175 28
     $F.Timeout = New-Text $pg ([string]$script:Cfg.Timeout) 488 84 130 28
-    $null = New-Btn $pg 'Connection setup wizard' 0x2139 'Light' $Thm::Blue 180 124 240 34 { $this.FindForm().Close(); Show-FirstRun }
+    $null = New-Btn $pg 'Setup wizard' 0x2139 'Light' $Thm::Blue 180 124 240 34 { $this.FindForm().Close(); Show-FirstRun }
     New-Line $pg 10 169 730
     Sec $pg 0x1F4CB 'Logs' 178
     $F.Logging = New-Object Windows.Forms.CheckBox
@@ -1505,6 +1627,17 @@ function Open-Settings([string]$StartTab = 'General') {
     Sec $pg 0x1F464 'Profile' 298
     $null = New-Label $pg ('This window edits the ' + $script:Scope + ' profile. Settings and logs are stored per Windows user in:') 10 332 730 26 9.5 'Regular' $Thm::Muted
     $null = New-Label $pg $script:DataDir 10 356 730 26 9.5 'Bold'
+    New-Line $pg 10 384 730
+    Sec $pg 0x2699 'Startup' 388
+    $F.Start = @{}
+    $startDef = @(@('StartWithWindows', 'Start Meeting Dashboard when Windows starts', 10, 418, 370), @('KeepAwake', 'Keep the PC awake while the Dashboard is running', 400, 418, 420), @('CheckUpdates', 'Check for a new version at startup (never installs by itself)', 10, 442, 500))
+    foreach ($sd in $startDef) {
+        $cb = New-Object Windows.Forms.CheckBox
+        $cb.Text = $sd[1]; $cb.Checked = [bool]$script:Cfg[$sd[0]]; $cb.BackColor = [Drawing.Color]::White
+        $cb.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Regular)
+        Place $cb $sd[2] $sd[3] $sd[4] 22; $pg.Controls.Add($cb)
+        $F.Start[$sd[0]] = $cb
+    }
 
     # ---- Commands: button name + path + Enable
     $pg = $pages['Commands']
@@ -1516,7 +1649,8 @@ function Open-Settings([string]$StartTab = 'General') {
     $y = 0
     foreach ($g in $groups) {
         $null = New-IconLabel $pg $g[0] 0 $y 28 28 13 $Thm::Blue
-        $null = New-Label $pg $g[1] 30 $y 300 28 12 'Bold'
+        $null = New-Label $pg $g[1] 30 $y 180 28 12 'Bold'
+        SecChk $pg ($g[2] -replace '^Title', '') 230 ($y + 2) 180
         $null = New-Label $pg 'Section name' 420 $y 100 28 9 'Regular' $Thm::Muted
         Nam $pg $g[2] 524 ($y + 1) 230
         $y += 30
@@ -1685,6 +1819,7 @@ function Open-Settings([string]$StartTab = 'General') {
     # ---- Tablet Zoom
     $pg = $pages['TabletZoom']
     Sec $pg 0x1F4F9 'Tablet Zoom Control' 0
+    SecChk $pg 'TabletZoom' 640 2 210
     $null = New-Label $pg 'Section name' 10 36 120 26
     Nam $pg 'TitleTabletZoom' 170 36 300
     $null = New-Label $pg 'Meeting link' 10 68 120 28
@@ -1704,6 +1839,7 @@ function Open-Settings([string]$StartTab = 'General') {
     # ---- PC Zoom
     $pg = $pages['PcZoom']
     Sec $pg 0x1F5A5 'PC Zoom Control' 0
+    SecChk $pg 'PcZoom' 640 2 210
     $null = New-Label $pg 'Section name' 10 26 120 24
     Nam $pg 'TitlePcZoom' 140 26 300
     $null = New-Label $pg 'Meeting link' 10 54 120 24
@@ -1735,6 +1871,7 @@ function Open-Settings([string]$StartTab = 'General') {
     # ---- Media
     $pg = $pages['Media']
     Sec $pg 0x266B 'Music - MP3 folder' 0
+    SecChk $pg 'Media' 660 40 190
     $null = New-Label $pg 'Section name' 10 40 110 28
     Nam $pg 'TitleMedia' 122 40 520
     $null = New-Label $pg 'Music folder' 10 76 110 28
@@ -1776,9 +1913,9 @@ function Open-Settings([string]$StartTab = 'General') {
     }
     $null = New-Label $pg 'Play All: random order, non-stop, until Stop.' 444 216 400 26 9 'Regular' $Thm::Muted
 
-    $null = New-Label $pg 'Automatic stop before the meeting' 10 312 400 24 10 'Bold'
+    $null = New-Label $pg 'Automatic music at meeting time' 10 312 400 24 10 'Bold'
     $F.AutoStop = New-Object Windows.Forms.CheckBox
-    $F.AutoStop.Text = 'Stop the music automatically (30 s fade out and countdown)'; $F.AutoStop.Checked = [bool]$script:Cfg.AutoStopEnabled; $F.AutoStop.BackColor = [Drawing.Color]::White
+    $F.AutoStop.Text = 'Stop the music automatically (30 s fade out and countdown)'; $F.AutoStop.Checked = ([bool]$script:Cfg.AutoStopEnabled -or $script:PreCheckAutoStop); $script:PreCheckAutoStop = $false; $F.AutoStop.BackColor = [Drawing.Color]::White
     $F.AutoStop.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Regular)
     Place $F.AutoStop 122 338 520 26; $pg.Controls.Add($F.AutoStop)
     $F.Day = @{}; $F.Time = @{}
@@ -1797,6 +1934,12 @@ function Open-Settings([string]$StartTab = 'General') {
         $row++
     }
     $null = New-Label $pg 'Start time, e.g. 19:00 (empty = none)' 454 370 390 28 9 'Regular' $Thm::Muted
+    $F.AutoStart = New-Object Windows.Forms.CheckBox
+    $F.AutoStart.Text = 'Start the music automatically'; $F.AutoStart.Checked = [bool]$script:Cfg.AutoStartEnabled; $F.AutoStart.BackColor = [Drawing.Color]::White
+    $F.AutoStart.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Regular)
+    Place $F.AutoStart 122 436 220 26; $pg.Controls.Add($F.AutoStart)
+    $F.AutoMinutes = New-Text $pg ([string]$script:Cfg.AutoStartMinutes) 350 436 50 26
+    $null = New-Label $pg 'minutes before meeting start' 408 436 300 26 9.5
 
     $null = New-Btn $pg 'Add MP3 Files...' 0x2795 'Filled' $Thm::Orange 208 142 180 36 {
         $dir = [Environment]::ExpandEnvironmentVariables($F.MusicDir.Text)
@@ -1829,6 +1972,8 @@ function Open-Settings([string]$StartTab = 'General') {
     $null = New-Label $pg 'Custom Actions - 3 buttons' 30 4 380 28 12 'Bold'
     $null = New-Label $pg 'Section name' 420 4 100 28 9 'Regular' $Thm::Muted
     Nam $pg 'TitleCustom' 524 5 230
+    SecChk $pg 'Custom' 768 7 86
+    $F.Sec['Custom'].Text = 'Show'
     $null = New-Label $pg 'A button appears only when it is ticked and has a Target. Keys: e.g. CTRL+ALT+M, Window = process name (e.g. Zoom).' 10 30 840 22 8.5 'Regular' $Thm::Muted
     $F.CA = @()
     $types = @('Keys', 'Application', 'File', 'Folder', 'URL', 'Script')
@@ -1997,6 +2142,7 @@ function Open-Settings([string]$StartTab = 'General') {
             $safety = New-StageSettingsBackup $script:DataDir 'BeforeRestore' $script:Scope
             $null = Restore-StageSettingsBackup $file $script:DataDir
             Import-AppSettings
+            Apply-Startup
             $script:UI.Secs.SelectedItem = ([string]$script:Cfg.DefaultSeconds + ' s')
             Apply-Settings
             $script:ConfigGeneration++; $script:PollBusy = $false; $script:LastPoll = [DateTime]::MinValue; $script:Fails = 0; $script:PollNow = $true
@@ -2040,7 +2186,17 @@ function Open-Settings([string]$StartTab = 'General') {
         $ds = 0; if (-not [int]::TryParse($F.DefSecs.Text.Trim(), [ref]$ds) -or $ds -lt 1 -or $ds -gt 600) { $errs += 'Default display time must be 1-600 s.' }
         foreach ($box in @(@($F.Cmd.Values) + @($F.TZPath.Values))) { if ($box.Text.Trim() -notmatch '^/[A-Za-z0-9/_.\-]*$') { $errs += ('Invalid path: ' + $box.Text) } }
         foreach ($k in @('Midweek', 'Weekend')) { $tm = $F.Time[$k].Text.Trim(); if ($tm -and $tm -notmatch '^([01]?\d|2[0-3])[:.][0-5]\d$') { $errs += ($k + ' meeting time must look like 19:00.') } }
+        $am = 0; if (-not [int]::TryParse($F.AutoMinutes.Text.Trim(), [ref]$am) -or $am -lt 1 -or $am -gt 120) { $errs += 'Minutes before meeting must be 1-120.' }
         if ($errs.Count) { [Windows.Forms.MessageBox]::Show(($errs -join "`r`n"), 'Settings', 0, 48) | Out-Null; return }
+        $script:Cfg.AutoStartEnabled = [bool]$F.AutoStart.Checked; $script:Cfg.AutoStartMinutes = $am
+        foreach ($k in @($F.Start.Keys)) { $script:Cfg[$k] = [bool]$F.Start[$k].Checked }
+        foreach ($k in @($F.Sec.Keys)) {
+            $on = [bool]$F.Sec[$k].Checked
+            # a section that is switched back on opens expanded
+            if ($on -and -not $script:Cfg['Sec' + $k + 'Visible']) { Set-SectionOpen $k }
+            $script:Cfg['Sec' + $k + 'Visible'] = $on
+        }
+        $script:PlusDue = $null; $script:SkipDue = $null
         $oldHost = [string]$script:Cfg.Host; $oldPort = [int]$script:Cfg.Port
         $script:Cfg.Host = $h; $script:Cfg.Port = $port; $script:Cfg.RefreshSeconds = $ref; $script:Cfg.Timeout = $to; $script:Cfg.DefaultSeconds = $ds
         $script:Cfg.Logging = $F.Logging.Checked; $script:Cfg.LogDir = $F.LogDir.Text.Trim()
@@ -2067,6 +2223,7 @@ function Open-Settings([string]$StartTab = 'General') {
         # keep the Scrcpy launcher in sync with what was just saved
         $sync = Update-ScrcpyLauncher
         Apply-Settings
+        Apply-Startup
         $script:Tips.SetToolTip($script:UI.ZRight, ('Moves the Zoom window to the right screen: ' + [string]$script:Cfg.CA1Target))
         $script:Tips.SetToolTip($script:UI.ZLeft, ('Moves the Zoom window to the left screen: ' + [string]$script:Cfg.CA2Target))
         if ($oldHost -ne $h -or $oldPort -ne $port) { $script:ConfigGeneration++; $script:PollBusy = $false; $script:ScreenPollBusy = $false; $script:LastPoll = [DateTime]::MinValue; $script:LastScreenPoll = [DateTime]::MinValue }
@@ -2091,6 +2248,64 @@ function Open-Settings([string]$StartTab = 'General') {
     if ($script:ReopenSettings) { $next = $script:ReopenSettings; $script:ReopenSettings = $null; Open-Settings $next }
 }
 
+
+# ================================================================ STARTUP (autostart, keep awake, update notice)
+function Set-Autostart {
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $name = 'MeetingDashboard_' + $script:Scope
+    try {
+        $vbs = Join-Path $PSScriptRoot 'Launch Meeting Dashboard.vbs'
+        if ($script:Cfg.StartWithWindows -and (Test-Path -LiteralPath $vbs)) {
+            if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force | Out-Null }
+            # //B: no error popup if the program was removed
+            $cmd = '"' + (Join-Path $env:SystemRoot 'System32\wscript.exe') + '" //B "' + $vbs + '"'
+            $null = New-ItemProperty -LiteralPath $key -Name $name -Value $cmd -PropertyType String -Force -ErrorAction Stop
+        } elseif ($null -ne (Get-ItemProperty -LiteralPath $key -Name $name -ErrorAction SilentlyContinue)) {
+            Remove-ItemProperty -LiteralPath $key -Name $name -ErrorAction Stop
+        }
+    } catch { Write-Log 'STARTUP' 'ERROR' $_.Exception.Message; Set-Status ('Start with Windows could not be changed: ' + $_.Exception.Message) 'warn' }
+}
+function Apply-Startup {
+    Set-Autostart
+    try { [StageUI.Native]::KeepAwake([bool]$script:Cfg.KeepAwake) } catch { Write-Log 'STARTUP' 'ERROR' $_.Exception.Message }
+}
+# Quiet check once at startup. Only shows a notice, never downloads or installs.
+$script:UpdateCheckCode = @'
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $h = @{ 'User-Agent'='MeetingDashboard-VersionCheck'; 'Accept'='application/vnd.github+json' }
+    $r = @(Invoke-RestMethod -Uri 'https://api.github.com/repos/meetingsdashboard-arch/meetingsdashboard/releases?per_page=30' -Headers $h -TimeoutSec 15)
+    (@($r | ForEach-Object { $_ } | Where-Object { -not $_.draft } | ForEach-Object { [string]$_.tag_name }) -join '|')
+} catch { '' }
+'@
+function Start-UpdateCheck {
+    if (-not $script:Cfg.CheckUpdates) { return }
+    # not around a meeting: from 30 minutes before until 2 hours after the start
+    foreach ($kind in @('Midweek', 'Weekend')) {
+        if (([string]$script:Cfg[$kind + 'Time']) -notmatch '^\s*([01]?\d|2[0-3])[:.]([0-5]\d)\s*$') { continue }
+        $t = (Get-Date).Date.AddHours([int]$Matches[1]).AddMinutes([int]$Matches[2])
+        $weekend = ((Get-Date).DayOfWeek -eq 'Saturday' -or (Get-Date).DayOfWeek -eq 'Sunday')
+        $day = [string]$script:Cfg[$kind + 'Day']
+        if (($day -eq 'Monday - Friday' -and $weekend) -or ($day -eq 'Saturday - Sunday' -and -not $weekend)) { continue }
+        if ($day -notlike '* - *' -and $day -ne [string](Get-Date).DayOfWeek) { continue }
+        if ((Get-Date) -ge $t.AddMinutes(-30) -and (Get-Date) -le $t.AddHours(2)) { return }
+    }
+    Start-Bg $script:UpdateCheckCode @() {
+        param($r, $ctx)
+        $bestKey = [string](ConvertTo-StageVersionKey $script:StageVersion); $latest = ''
+        foreach ($tag in ([string]$r).Split('|')) {
+            $v = $tag -replace '^v','' -replace '-beta0*',' Beta '
+            $k = [string](ConvertTo-StageVersionKey $v)
+            if ($k -and [string]::CompareOrdinal($k, $bestKey) -gt 0) { $bestKey = $k; $latest = $v }
+        }
+        if (-not $latest) { return }
+        Write-Log 'VERSION' 'UPDATE-NOTICE' $latest
+        $script:UpdateText = 'Update v' + $latest
+        $script:UI.Update.Text = $script:UpdateText
+        $script:UI.Version.FlashWith($Thm::Orange)
+        Update-MainLayout
+    } $null
+}
 
 # ================================================================ HELP & FIRST RUN
 # Online manifest is requested only when the version badge is clicked.
@@ -2241,12 +2456,52 @@ function Show-FirstRun {
     $d.ClientSize = New-Object Drawing.Size((P 670), (P 452)); $d.StartPosition = 'CenterParent'
     $d.FormBorderStyle = 'FixedSingle'; $d.MaximizeBox = $false; $d.MinimizeBox = $false
     if ($script:Form.Icon) { $d.Icon = $script:Form.Icon }
-    $null = New-Label $d 'Initial Configuration Wizard' 18 10 630 40 16 'Bold'
-    $null = New-Label $d '1. Tablet HTTP connection' 18 58 600 26 12 'Bold' $Thm::Blue
-    $null = New-Label $d 'Tablet IP / Hostname' 18 94 150 28
-    $hostBox = New-Text $d ([string]$script:Cfg.Host) 170 94 300 28
-    $null = New-Label $d 'Port' 486 94 44 28
-    $portBox = New-Text $d ([string]$script:Cfg.Port) 532 94 116 28
+    $head = New-Label $d '' 18 10 630 40 15 'Bold'
+    $pageList = @()
+    for ($i = 0; $i -lt 3; $i++) {
+        $pn = New-Object Windows.Forms.Panel
+        $pn.BackColor = [Drawing.Color]::White
+        Place $pn 0 0 670 388; $pn.Visible = $false
+        $d.Controls.Add($pn)
+        $pageList += $pn
+    }
+    $p1 = $pageList[0]; $p2 = $pageList[1]; $p3 = $pageList[2]
+    # the title stays on top of the pages
+    $head.BackColor = [Drawing.Color]::White; $head.BringToFront()
+    $newCheck = {
+        param($parent, [string]$text, [bool]$on, $x, $y, $w, [string]$style = 'Regular')
+        $c = New-Object Windows.Forms.CheckBox
+        $c.Text = $text; $c.Checked = $on; $c.BackColor = [Drawing.Color]::White
+        $c.Font = $Thm::F('Segoe UI', 10, [Drawing.FontStyle]$style)
+        Place $c $x $y $w 26; $parent.Controls.Add($c)
+        $c
+    }
+
+    # ---- page 1: features
+    $isNew = [bool]$script:FreshInstall
+    $features = @(
+        @('Stopwatch', 'TitleStopwatch', 'Meeting timer on the tablet', $true),
+        @('Messages', 'TitleMessages', 'Messages to the speaker', $true),
+        @('Tablet', 'TitleTablet', 'Tablet screen on / off', $true),
+        @('TabletZoom', 'TitleTabletZoom', 'Zoom on the tablet', [bool]$script:Cfg.TabletZoomEnabled),
+        @('PcZoom', 'TitlePcZoom', 'Zoom on this PC', $true),
+        @('Media', 'TitleMedia', 'Music before the meeting', $true),
+        @('Custom', 'TitleCustom', 'Your own buttons', (-not $isNew)))
+    $feat = @{}
+    for ($i = 0; $i -lt $features.Count; $i++) {
+        $f = $features[$i]; $y = 60 + $i * 40
+        $on = ([bool]$f[3] -and [bool]$script:Cfg['Sec' + $f[0] + 'Visible'])
+        $feat[$f[0]] = & $newCheck $p1 (Get-Name $f[1]) $on 32 $y 300 'Bold'
+        $null = New-Label $p1 $f[2] 350 $y 300 26 9.5 'Regular' $Thm::Muted
+    }
+    $null = New-Label $p1 'You can change all of this later in Settings.' 18 348 620 24 9.5 'Regular' $Thm::Muted
+
+    # ---- page 2: tablet connection
+    $null = New-Label $p2 'Tablet connection (MacroDroid)' 18 58 600 26 12 'Bold' $Thm::Blue
+    $null = New-Label $p2 'Tablet IP / Hostname' 18 94 150 28
+    $hostBox = New-Text $p2 ([string]$script:Cfg.Host) 170 94 300 28
+    $null = New-Label $p2 'Port' 486 94 44 28
+    $portBox = New-Text $p2 ([string]$script:Cfg.Port) 532 94 116 28
     $saveConn = {
         $port = 0
         if (-not [int]::TryParse($portBox.Text.Trim(), [ref]$port) -or $port -lt 1 -or $port -gt 65535 -or $hostBox.Text.Trim() -notmatch '^[a-zA-Z0-9.-]+$') {
@@ -2257,17 +2512,17 @@ function Show-FirstRun {
         Set-Connection 'checking' ''; $script:PollNow = $true; Start-Poll
         return $true
     }
-    $null = New-Btn $d 'Save & Reconnect' 0x1F504 'Filled' $Thm::Blue 18 136 200 40 { if (& $saveConn) { $this.Flash($true) } }
-    $connResult = New-Label $d 'Not tested yet.' 18 182 630 26 10 'Bold' $Thm::Muted
-    $null = New-Btn $d 'Test Connection' 0x2714 'Light' $Thm::Teal 226 136 196 40 {
+    $null = New-Btn $p2 'Save & Reconnect' 0x1F504 'Filled' $Thm::Blue 18 136 200 40 { if (& $saveConn) { $this.Flash($true) } }
+    $connResult = New-Label $p2 'Not tested yet.' 18 182 630 26 10 'Bold' $Thm::Muted
+    $null = New-Btn $p2 'Test Connection' 0x2714 'Light' $Thm::Teal 226 136 196 40 {
         if (-not (& $saveConn)) { return }
         Test-Tablet $this $connResult
     }
-    $null = New-Line $d 18 216 630
-    $null = New-Label $d '2. Test a real speaker message' 18 224 600 26 12 'Bold' $Thm::Blue
-    $null = New-Label $d 'This sends a visible TEST message to the tablet for 10 seconds.' 18 252 625 24 9.5
-    $script:WizMsgLabel = New-Label $d 'Not sent yet.' 18 326 630 26 10 'Bold' $Thm::Muted
-    $null = New-Btn $d 'Send TEST Message' 0x2709 'Filled' $Thm::Blue 18 280 210 40 {
+    $null = New-Line $p2 18 216 630
+    $null = New-Label $p2 'Test a real speaker message' 18 224 600 26 12 'Bold' $Thm::Blue
+    $null = New-Label $p2 'This sends a visible TEST message to the tablet for 10 seconds.' 18 252 625 24 9.5
+    $script:WizMsgLabel = New-Label $p2 'Not sent yet.' 18 326 630 26 10 'Bold' $Thm::Muted
+    $null = New-Btn $p2 'Send TEST Message' 0x2709 'Filled' $Thm::Blue 18 280 210 40 {
         if (-not (& $saveConn)) { return }
         $script:PendingHide = 10; $script:HideTimer.Stop()
         $script:WizMsgLabel.Text = 'Sending...'; $script:WizMsgLabel.ForeColor = $Thm::Orange
@@ -2280,12 +2535,80 @@ function Show-FirstRun {
             try { $script:WizMsgLabel.Text = ('Failed - ' + $err); $script:WizMsgLabel.ForeColor = $Thm::Red } catch {}
         }
     }
-    $null = New-Btn $d 'Hide Test Message' 0x2716 'Light' $Thm::Red 236 280 210 40 { $script:HideTimer.Stop(); Invoke-Tablet 'HidePath' $null $this $null }
-    $null = New-Line $d 18 360 630
-    $null = New-Label $d '3. Continue setup in Settings > Scrcpy / PC Zoom if needed.' 18 366 620 24 10 'Bold'
-    $null = New-Btn $d 'Open Scrcpy Settings' 0x1F5A5 'Light' $Thm::Blue 18 398 226 42 { $this.FindForm().Close(); Open-Settings 'Scrcpy' }
-    $null = New-Btn $d 'Finish' 0x2714 'Filled' $Thm::Green 494 398 154 42 { $this.FindForm().Close() }
+    $null = New-Btn $p2 'Hide Test Message' 0x2716 'Light' $Thm::Red 236 280 210 40 { $script:HideTimer.Stop(); Invoke-Tablet 'HidePath' $null $this $null }
+
+    # ---- page 3: meetings and startup
+    $null = New-Label $p3 'Meeting times' 18 58 600 26 12 'Bold' $Thm::Blue
+    $days = @{}; $times = @{}
+    $meet = @(@('Midweek', 'Midweek meeting', @('Monday - Friday','Monday','Tuesday','Wednesday','Thursday','Friday')), @('Weekend', 'Weekend meeting', @('Saturday - Sunday','Saturday','Sunday')))
+    for ($i = 0; $i -lt 2; $i++) {
+        $mt = $meet[$i]; $y = 90 + $i * 34
+        $null = New-Label $p3 $mt[1] 18 $y 150 28
+        $cb = New-Object Windows.Forms.ComboBox
+        $cb.DropDownStyle = 'DropDownList'; $cb.Font = $Thm::F('Segoe UI', 9.5, [Drawing.FontStyle]::Regular)
+        foreach ($d0 in $mt[2]) { [void]$cb.Items.Add($d0) }
+        $cb.SelectedItem = [string]$script:Cfg[$mt[0] + 'Day']; if ($cb.SelectedIndex -lt 0) { $cb.SelectedIndex = 0 }
+        Place $cb 180 $y 180 28; $p3.Controls.Add($cb)
+        $days[$mt[0]] = $cb
+        $times[$mt[0]] = New-Text $p3 ([string]$script:Cfg[$mt[0] + 'Time']) 372 $y 80 28
+    }
+    $null = New-Label $p3 'e.g. 19:00' 462 90 120 28 9.5 'Regular' $Thm::Muted
+    $autoStop = & $newCheck $p3 'Stop the music automatically at meeting start' ([bool]$script:Cfg.AutoStopEnabled -or $isNew) 18 160 500
+    $autoStart = & $newCheck $p3 'Start the music automatically' ([bool]$script:Cfg.AutoStartEnabled) 18 188 236
+    $minutes = New-Text $p3 ([string]$script:Cfg.AutoStartMinutes) 262 188 52 26
+    $null = New-Label $p3 'minutes before' 320 188 200 26
+    $null = New-Line $p3 18 224 630
+    $null = New-Label $p3 'Startup' 18 232 600 26 12 'Bold' $Thm::Blue
+    $winStart = & $newCheck $p3 'Start Meeting Dashboard when Windows starts' ([bool]$script:Cfg.StartWithWindows) 18 264 560
+    $awake = & $newCheck $p3 'Keep the PC awake while the Dashboard is running' ([bool]$script:Cfg.KeepAwake) 18 294 560
+    $updates = & $newCheck $p3 'Check for a new version at startup' ([bool]$script:Cfg.CheckUpdates) 18 324 560
+
+    # ---- navigation
+    $script:WizStep = 0
+    $show = {
+        for ($i = 0; $i -lt 3; $i++) { $pageList[$i].Visible = ($i -eq $script:WizStep) }
+        $names = @('Choose your features', 'Tablet', 'Meetings and startup')
+        $head.Text = 'Step ' + ($script:WizStep + 1) + ' of 3 - ' + $names[$script:WizStep]
+        $back.Visible = ($script:WizStep -gt 0)
+        $next.Visible = ($script:WizStep -lt 2)
+        $finish.Visible = ($script:WizStep -eq 2)
+    }
+    # page 2 is skipped when no tablet feature is selected
+    $needTablet = { [bool]($feat['Stopwatch'].Checked -or $feat['Messages'].Checked -or $feat['Tablet'].Checked -or $feat['TabletZoom'].Checked) }
+    $back = New-Btn $d 'Back' 0x25C0 'Light' $Thm::Blue 18 398 154 42 {
+        $script:WizStep--
+        if ($script:WizStep -eq 1 -and -not (& $needTablet)) { $script:WizStep-- }
+        & $show
+    }
+    $next = New-Btn $d 'Next' 0x25B6 'Filled' $Thm::Blue 494 398 154 42 {
+        $script:WizStep++
+        if ($script:WizStep -eq 1 -and -not (& $needTablet)) { $script:WizStep++ }
+        & $show
+    }
+    $finish = New-Btn $d 'Finish' 0x2714 'Filled' $Thm::Green 494 398 154 42 {
+        $errs = @()
+        foreach ($k in @('Midweek', 'Weekend')) { $tm = $times[$k].Text.Trim(); if ($tm -and $tm -notmatch '^([01]?\d|2[0-3])[:.][0-5]\d$') { $errs += ($k + ' meeting time must look like 19:00.') } }
+        $am = 0; if (-not [int]::TryParse($minutes.Text.Trim(), [ref]$am) -or $am -lt 1 -or $am -gt 120) { $errs += 'Minutes before meeting must be 1-120.' }
+        if ($errs.Count) { [Windows.Forms.MessageBox]::Show(($errs -join "`r`n"), 'Setup', 0, 48) | Out-Null; return }
+        foreach ($k in @($feat.Keys)) {
+            $on = [bool]$feat[$k].Checked
+            $script:Cfg['Sec' + $k + 'Visible'] = $on
+            if ($on) { Set-SectionOpen $k }
+        }
+        foreach ($k in @('Midweek', 'Weekend')) { $script:Cfg[$k + 'Day'] = [string]$days[$k].SelectedItem; $script:Cfg[$k + 'Time'] = $times[$k].Text.Trim().Replace('.', ':') }
+        $script:Cfg.AutoStopEnabled = [bool]$autoStop.Checked
+        $script:Cfg.AutoStartEnabled = [bool]$autoStart.Checked; $script:Cfg.AutoStartMinutes = $am
+        $script:Cfg.StartWithWindows = [bool]$winStart.Checked; $script:Cfg.KeepAwake = [bool]$awake.Checked; $script:Cfg.CheckUpdates = [bool]$updates.Checked
+        Write-Log 'SETTINGS' 'WIZARD' ''
+        $this.FindForm().Close()
+    }
+    & $show
     [void]$d.ShowDialog($script:Form); $d.Dispose()
+    # saved even when the window was just closed, so the wizard does not reopen next time
+    Save-Settings
+    $script:FreshInstall = $false
+    Apply-Settings
+    Apply-Startup
 }
 
 # ================================================================ TIMERS & RUN
@@ -2345,11 +2668,15 @@ $form.Add_Shown({
     $script:PollNow = $true
     Write-Log 'APP' 'START' ('v' + $script:StageVersion + ' ' + $script:Scope)
     Set-Status ('Ready - ' + $script:Scope + ' profile')
-    if ($env:STAGE_FIRST_RUN -eq '1') { $script:Form.BeginInvoke([Action]{ Show-FirstRun }) | Out-Null }
+    if ($env:STAGE_FIRST_RUN -eq '1' -or $script:FreshInstall) {
+        # the wizard asks about startup options first, then applies them
+        $script:Form.BeginInvoke([Action]{ Show-FirstRun; Start-UpdateCheck }) | Out-Null
+    } else { Apply-Startup; Start-UpdateCheck }
 })
 $form.Add_FormClosing({
     $script:Clock.Stop(); $script:Pump.Stop(); $script:HideTimer.Stop(); $script:FadeTimer.Stop(); End-Fade
     try { $script:Media.controls.stop(); $script:Media.close() } catch {}
+    try { [StageUI.Native]::KeepAwake($false) } catch {}
     Write-Log 'APP' 'EXIT' ''
 })
 

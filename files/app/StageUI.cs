@@ -18,6 +18,11 @@ namespace StageUI
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
+        [DllImport("kernel32.dll")]
+        private static extern uint SetThreadExecutionState(uint flags);
+        // ES_CONTINUOUS, plus ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED while on
+        public static void KeepAwake(bool on) { SetThreadExecutionState(on ? 0x80000003u : 0x80000000u); }
+
         private static float scale = 1f;
         public static float Scale { get { return scale; } }
 
