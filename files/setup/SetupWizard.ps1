@@ -27,7 +27,7 @@ function Stop-StageForUpgrade([string]$Scope) {
     if (Test-StageRunning $Scope) { throw 'The dashboard is still running. Close it before upgrading.' }
 }
 function Assert-StageFiles([string]$Source, [string]$Destination) {
-    $critical = @('StageDashboard.ps1','StageCommon.ps1','StageUI.cs','Launch Meeting Dashboard.vbs')
+    $critical = @('StageDashboard.ps1','StageCommon.ps1','StageUI.cs','Guides.ps1','Launch Meeting Dashboard.vbs')
     foreach ($name in $critical) {
         $a = Join-Path $Source $name; $b = Join-Path $Destination $name
         if (-not (Test-Path -LiteralPath $a) -or -not (Test-Path -LiteralPath $b)) { throw ('Missing installed file: ' + $name) }

@@ -14,6 +14,12 @@ NEW IN 1.0
   - Optional: start the music automatically before the meeting (off by default).
   - Start with Windows (on by default), keep the PC awake, notice when a new version exists.
   - Pause/Resume is hidden by default (Settings > Media). Each section can be hidden.
+  - About window (logo button): check for updates, feedback and vote, e-mail.
+  - Quick guides in EN, EL, SQ, RO, FR, with a link to the full PDF guide.
+  - Logs > Send logs: prepares the log files to send by e-mail.
+  - Optional anonymous usage report (off unless you tick it): a random number,
+    the version and install / update / start, at most once a day.
+  - Created by D.A
 
 NEW IN BETA 13
   - Fixed: upgrade failed with "file is being used by another process".

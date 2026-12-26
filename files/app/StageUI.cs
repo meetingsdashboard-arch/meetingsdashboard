@@ -230,6 +230,9 @@ namespace StageUI
         private float textSize = 10f;
         private float iconSize = 13f;
         public string Payload = "";
+        private Image picture;
+        /// Small picture drawn in a white circle at the left side (not disposed by the button).
+        public Image Picture { get { return picture; } set { picture = value; Invalidate(); } }
 
         public GlowButton()
         {
@@ -397,6 +400,14 @@ namespace StageUI
             Font tf = Theme.F("Segoe UI", textSize, FontStyle.Bold);
             Font fi = Theme.IconFont(iconSize);
             bool tile = kind == BtnKind.Tile || kind == BtnKind.TileFilled;
+            if (picture != null)
+            {
+                float d0 = r.Height - 6f * s;
+                RectangleF circle = new RectangleF(r.X + 3f * s, r.Y + 3f * s, d0, d0);
+                using (SolidBrush cb = new SolidBrush(Color.White)) { g.FillEllipse(cb, circle); }
+                g.DrawImage(picture, RectangleF.Inflate(circle, -3f * s, -3f * s));
+                r = new RectangleF(r.X + d0 + 3f * s, r.Y, r.Width - d0 - 5f * s, r.Height);
+            }
             if (Power)
             {
                 float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f, pr = r.Width * 0.24f;

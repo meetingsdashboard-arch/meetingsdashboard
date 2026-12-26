@@ -1,6 +1,7 @@
 ﻿# Meeting Dashboard - main application (Windows PowerShell 5.1, WinForms)
 $ErrorActionPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'StageCommon.ps1')
+. (Join-Path $PSScriptRoot 'Guides.ps1')
 
 try {
     $script:UiScale = Initialize-StageUI -SourcePath (Join-Path $PSScriptRoot 'StageUI.cs') -AppId 'StageTablet.Dashboard'
@@ -48,6 +49,7 @@ $script:Defaults = [ordered]@{
     SecStopwatchVisible = $true; SecMessagesVisible = $true; SecTabletVisible = $true; SecTabletZoomVisible = $true; SecPcZoomVisible = $true; SecMediaVisible = $true; SecCustomVisible = $true
     AutoStartEnabled = $false; AutoStartMinutes = 15
     StartWithWindows = $true; KeepAwake = $true; CheckUpdates = $true
+    UsageReport = $false; UsageId = ''; UsageDate = ''; UsageVersion = ''; GuideLang = ''
     TitleStopwatch = 'Stopwatch'; TitleMessages = 'Messages'; TitleTablet = 'Tablet Control'; TitleTabletZoom = 'Tablet Zoom Control'; TitlePcZoom = 'PC Zoom Control'; TitleMedia = 'Sing Out Joyfully—Meetings'; TitleCustom = 'Custom Actions'
     SWStartName = 'Start'; SWPauseName = 'Pause'; SWResetName = 'Reset'
     MSGSendName = 'Send Message'; MSGHideName = 'Hide Message'; MSGScheduledName = 'Scheduled'; MSGEditName = 'Edit'
@@ -605,17 +607,14 @@ if (Test-Path -LiteralPath $script:IconPath) { $form.Icon = New-Object Drawing.I
 $tips = New-Object Windows.Forms.ToolTip
 $script:Tips = $tips
 
-# ---- header: logo | version | Info | Logs | Settings
-$logo = New-Object Windows.Forms.PictureBox
-$logo.SizeMode = 'Zoom'; $logo.BackColor = [Drawing.Color]::Transparent
+# ---- header: logo + version (About) | Info | Logs | Settings
+$ver = New-Btn $form ('v' + $script:StageVersion + ' · About') 0 'Filled' $Thm::Blue 10 5 150 34 { Show-About }
+$ver.TextSize = 9; $ver.Radius = 17
 $pngPath = Join-Path $PSScriptRoot 'StageTablet.png'
-if (Test-Path -LiteralPath $pngPath) { $logo.Image = [Drawing.Image]::FromFile($pngPath) }
-Place $logo 12 5 32 32
-$form.Controls.Add($logo)
-$ver = New-Btn $form ('v' + $script:StageVersion) 0 'Filled' $Thm::Blue 52 8 106 26 { Check-MeetingVersion $this }
-$ver.TextSize = 9; $ver.Radius = 13
+$script:LogoImage = $null
+if (Test-Path -LiteralPath $pngPath) { $script:LogoImage = [Drawing.Image]::FromFile($pngPath); $ver.Picture = $script:LogoImage }
 $U.Version = $ver
-$tips.SetToolTip($ver, 'Check for a newer version')
+$tips.SetToolTip($ver, 'About, updates, feedback')
 $U.Help = New-Btn $form 'Info' 0x2139 'Light' $Thm::Blue 170 6 80 30 { Show-Help }
 $U.Help.IconSize = 14; $U.Help.TextSize = 9.5
 $U.Logs = New-Btn $form 'Logs' 0x1F4C2 'Light' $Thm::Orange 256 6 84 30 { Open-Logs }
@@ -1170,8 +1169,6 @@ function Invoke-CustomAction([int]$n, $btn) {
 # ---- status bar
 $script:StatusLabel = New-Label $form 'Ready' 14 876 492 22 9 'Regular' $Thm::Muted
 $script:UpdateText = ''
-$U.Update = New-Btn $form 'Update' 0x2B07 'Light' $Thm::Orange 376 876 132 26 { Check-MeetingVersion $script:UI.Version }
-$U.Update.TextSize = 9; $U.Update.IconSize = 10; $U.Update.Visible = $false
 
 # ---- Settings right-click menu
 $advancedMenu = New-Object Windows.Forms.ContextMenuStrip
@@ -1317,15 +1314,8 @@ function Update-MainLayout {
             Place $card 10 $top 500 $height
             $top += $height + 3
         }
-        $u2 = $script:UI
-        if ($script:UpdateText) {
-            Place $script:StatusLabel 14 $top 356 26
-            Place $u2.Update 376 $top 132 26; $u2.Update.Visible = $true
-            $need = P ($top + 29)
-        } else {
-            Place $script:StatusLabel 14 $top 492 20
-            $need = P ($top + 23)
-        }
+        Place $script:StatusLabel 14 $top 492 20
+        $need = P ($top + 23)
         $area = [Windows.Forms.Screen]::FromControl($f).WorkingArea
         $max = $area.Height - (P 40)
         if ($need -le $max) {
@@ -1453,6 +1443,30 @@ function Show-About {
 }
 
 # ---------------------------------------------------------------- Logs viewer
+# Zips the latest log files and opens an e-mail. Nothing is sent without the user.
+function Send-Logs {
+    $dir = [Environment]::ExpandEnvironmentVariables([string]$script:Cfg.LogDir)
+    $files = @()
+    if (Test-Path -LiteralPath $dir) { $files = @(Get-ChildItem -LiteralPath $dir -Filter 'stage-*.csv' | Sort-Object Name -Descending | Select-Object -First 14) }
+    if (-not $files.Count) { [Windows.Forms.MessageBox]::Show('There are no log files yet.', 'Send logs', 0, 64) | Out-Null; return }
+    $warn = "The log files can contain the messages you sent, computer names and network addresses.`r`n`r`nPrepare them to send by e-mail?"
+    if ([Windows.Forms.MessageBox]::Show($warn, 'Send logs', 4, 48) -ne 'Yes') { return }
+    try {
+        $destDir = Join-Path $env:USERPROFILE 'Downloads'
+        if (-not (Test-Path -LiteralPath $destDir)) { $destDir = [IO.Path]::GetTempPath() }
+        $zip = Join-Path $destDir ('MeetingDashboard_Logs_' + (Get-Date).ToString('yyyyMMdd-HHmm') + '.zip')
+        Compress-Archive -LiteralPath @($files | ForEach-Object { $_.FullName }) -DestinationPath $zip -Force -ErrorAction Stop
+    } catch {
+        Write-Log 'LOGS' 'ERROR' $_.Exception.Message
+        [Windows.Forms.MessageBox]::Show(("The log files could not be zipped:`r`n" + $_.Exception.Message), 'Send logs', 0, 48) | Out-Null
+        return
+    }
+    Write-Log 'LOGS' 'PREPARED' $zip
+    [Windows.Forms.MessageBox]::Show(("An e-mail to " + $script:ContactMail + " will open.`r`n`r`nAttach this file to it (drag it into the e-mail):`r`n" + $zip), 'Send logs', 0, 64) | Out-Null
+    Start-Process explorer.exe ('/select,"' + $zip + '"')
+    $mail = 'mailto:' + $script:ContactMail + '?subject=' + [uri]::EscapeDataString('Meeting Dashboard ' + $script:StageVersion + ' - logs') + '&body=' + [uri]::EscapeDataString("Please attach the zip file.`r`nWhat happened: ")
+    Open-Link $mail
+}
 function Open-Logs {
     $d = New-Object StageUI.StageForm
     $d.Text = 'Meeting Dashboard - Logs'
@@ -1488,6 +1502,7 @@ function Open-Logs {
         $dir = [Environment]::ExpandEnvironmentVariables([string]$script:Cfg.LogDir)
         if (Test-Path -LiteralPath $dir) { Start-Process explorer.exe $dir }
     }
+    $null = New-Btn $d 'Send logs' 0x2709 'Filled' $Thm::Green 308 488 150 40 { Send-Logs }
     $null = New-Btn $d 'Close' 0x2716 'Light' $Thm::Red 760 488 128 40 { $this.FindForm().Close() }
     & $load
     [void]$d.ShowDialog($script:Form)
@@ -1630,7 +1645,7 @@ function Open-Settings([string]$StartTab = 'General') {
     New-Line $pg 10 384 730
     Sec $pg 0x2699 'Startup' 388
     $F.Start = @{}
-    $startDef = @(@('StartWithWindows', 'Start Meeting Dashboard when Windows starts', 10, 418, 370), @('KeepAwake', 'Keep the PC awake while the Dashboard is running', 400, 418, 420), @('CheckUpdates', 'Check for a new version at startup (never installs by itself)', 10, 442, 500))
+    $startDef = @(@('StartWithWindows', 'Start Meeting Dashboard when Windows starts', 10, 418, 370), @('KeepAwake', 'Keep the PC awake while the Dashboard is running', 400, 418, 420), @('CheckUpdates', 'Check for a new version at startup (never installs by itself)', 10, 442, 500), @('UsageReport', 'Send anonymous usage report', 520, 442, 320))
     foreach ($sd in $startDef) {
         $cb = New-Object Windows.Forms.CheckBox
         $cb.Text = $sd[1]; $cb.Checked = [bool]$script:Cfg[$sd[0]]; $cb.BackColor = [Drawing.Color]::White
@@ -2268,6 +2283,31 @@ function Set-Autostart {
 function Apply-Startup {
     Set-Autostart
     try { [StageUI.Native]::KeepAwake([bool]$script:Cfg.KeepAwake) } catch { Write-Log 'STARTUP' 'ERROR' $_.Exception.Message }
+    try { Send-UsageReport } catch { Write-Log 'USAGE' 'ERROR' $_.Exception.Message }
+}
+# Anonymous usage report. Off unless the user ticks it. Sends only a random number,
+# the version and the event (install / update / start), at most once a day.
+$script:UsageUrl = 'https://script.google.com/macros/s/AKfycbxCV3CH5L-DGfqNK_E2T4cb_GwZMKqSq0cLggrtNclme0XuBAn-PopI6njRQS8FL326yA/exec'
+$script:UsageCode = @'
+param($url, $body)
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    ([string](Invoke-RestMethod -Uri $url -Method Post -Body $body -ContentType 'text/plain' -TimeoutSec 20)).Trim()
+} catch { '' }
+'@
+function Send-UsageReport {
+    if (-not $script:Cfg.UsageReport) { return }
+    $current = [string]$script:StageVersion
+    $today = (Get-Date).ToString('yyyy-MM-dd')
+    if ($script:Cfg.UsageDate -eq $today -and $script:Cfg.UsageVersion -eq $current) { return }
+    if ([string]$script:Cfg.UsageId -notmatch '^[0-9a-f]{32}$') { $script:Cfg.UsageId = [guid]::NewGuid().ToString('N'); Save-Settings }
+    $kind = 'start'
+    if (-not $script:Cfg.UsageVersion) { $kind = 'install' } elseif ($script:Cfg.UsageVersion -ne $current) { $kind = 'update' }
+    $body = @{ id = [string]$script:Cfg.UsageId; version = $current; event = $kind } | ConvertTo-Json -Compress
+    Start-Bg $script:UsageCode @($script:UsageUrl, $body) {
+        param($r, $ctx)
+        if ([string]$r -eq 'ok') { $script:Cfg.UsageDate = $ctx.Date; $script:Cfg.UsageVersion = $ctx.Version; Save-Settings }
+    } @{ Date = $today; Version = $current }
 }
 # Quiet check once at startup. Only shows a notice, never downloads or installs.
 $script:UpdateCheckCode = @'
@@ -2300,15 +2340,15 @@ function Start-UpdateCheck {
         }
         if (-not $latest) { return }
         Write-Log 'VERSION' 'UPDATE-NOTICE' $latest
-        $script:UpdateText = 'Update v' + $latest
-        $script:UI.Update.Text = $script:UpdateText
+        $script:UpdateText = 'Update ' + $latest
+        $script:UI.Version.Text = $script:UpdateText
+        $script:UI.Version.BaseColor = $Thm::Orange
         $script:UI.Version.FlashWith($Thm::Orange)
-        Update-MainLayout
     } $null
 }
 
 # ================================================================ HELP & FIRST RUN
-# Online manifest is requested only when the version badge is clicked.
+# Online manifest is requested only from About > Check for updates.
 # Public GitHub Releases API: includes prereleases, unlike /releases/latest.
 function Check-MeetingVersion($btn) {
     $current = [string]$script:StageVersion
@@ -2383,7 +2423,7 @@ function Check-MeetingVersion($btn) {
                 if (-not (Test-Path -LiteralPath $installer)) { throw 'Extracted Setup launcher is missing.' }
                 Write-Log 'VERSION' 'SETUP-LAUNCH' $installer
                 Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\wscript.exe') -ArgumentList ('"'+$installer+'"') -WorkingDirectory $unpack -ErrorAction Stop
-                $script:Form.Close()
+                $script:Exiting = $true; $script:Form.Close()
             } else { Write-Log 'VERSION' 'SETUP-DEFERRED' $dest }
 
         } catch { Remove-Item -LiteralPath $partial -Force -ErrorAction SilentlyContinue; throw }
@@ -2412,43 +2452,111 @@ function Show-SystemInfo {
     $null = New-Btn $d 'Close' 0x2716 'Light' $Thm::Red 382 300 150 42 { $this.FindForm().Close() }
     [void]$d.ShowDialog($script:Form); $d.Dispose()
 }
-function Show-Guide([string]$Title, [object[]]$Topics) {
-    $d = New-Object StageUI.StageForm; $d.Text = $Title; $d.ClientSize = New-Object Drawing.Size((P 670), (P 440)); $d.StartPosition = 'CenterParent'
+$script:ReleaseDate = '26 December 2026'
+$script:Author = 'D.A'
+$script:FeedbackUrl = 'https://forms.gle/5N6EFUhxDwhXtwUC9'
+$script:ContactMail = 'meetingsdashboard@gmail.com'
+$script:RepoUrl = 'https://github.com/meetingsdashboard-arch/meetingsdashboard'
+
+function Open-Link([string]$Url) {
+    try { Start-Process $Url -ErrorAction Stop }
+    catch { [Windows.Forms.MessageBox]::Show(("Could not open:`r`n" + $Url), 'Meeting Dashboard', 0, 48) | Out-Null }
+}
+function Get-GuideLang {
+    $code = ([string]$script:Cfg.GuideLang).ToUpperInvariant()
+    if (-not $code) { $code = (Get-UICulture).TwoLetterISOLanguageName.ToUpperInvariant() }
+    if (-not $script:Guides.ContainsKey($code)) { $code = 'EN' }
+    $code
+}
+# The PDF lives in the docs folder of the GitHub page, so it can be improved without a new version.
+function Open-GuidePdf([string]$Lang) {
+    if ($Lang -ne 'EL') {
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            $raw = 'https://raw.githubusercontent.com/meetingsdashboard-arch/meetingsdashboard/main/docs/Guide_' + $Lang + '.pdf'
+            $null = Invoke-WebRequest -Uri $raw -Method Head -UseBasicParsing -TimeoutSec 5
+        } catch { $Lang = 'EL' }   # not translated yet (or offline): open the Greek one
+    }
+    Open-Link ($script:RepoUrl + '/blob/main/docs/Guide_' + $Lang + '.pdf')
+}
+function Show-Guide([string]$Kind) {
+    $d = New-Object StageUI.StageForm; $d.ClientSize = New-Object Drawing.Size((P 670), (P 476)); $d.StartPosition = 'CenterParent'
     if ($script:Form.Icon) { $d.Icon = $script:Form.Icon }
-    $script:HelpIndex = 0
-    $null = New-Label $d $Title 24 14 620 36 16 'Bold'
+    $script:GuideKind = $Kind; $script:GuideCode = Get-GuideLang; $script:HelpIndex = 0
+    $title = New-Label $d '' 24 14 396 36 15 'Bold'
     $head = New-Label $d '' 24 70 620 34 13 'Bold' $Thm::Blue
     $body = New-Label $d '' 24 112 620 220 11 'Regular' $null 'TopLeft'
-    $counter = New-Label $d '' 24 340 260 24 9 'Regular' $Thm::Muted
-    $show = { $head.Text = $Topics[$script:HelpIndex][0]; $body.Text = $Topics[$script:HelpIndex][1]; $counter.Text = ([string]($script:HelpIndex + 1)) + ' / ' + $Topics.Count }
-    $null = New-Btn $d 'Previous' 0x25C0 'Light' $Thm::Blue 24 382 150 40 { if ($script:HelpIndex -gt 0) { $script:HelpIndex-- }; & $show }
-    $null = New-Btn $d 'Next' 0x25B6 'Filled' $Thm::Blue 182 382 150 40 { if ($script:HelpIndex -lt ($Topics.Count - 1)) { $script:HelpIndex++ }; & $show }
-    $null = New-Btn $d 'Back' 0x2716 'Light' $Thm::Red 494 382 150 40 { $this.FindForm().Close() }
+    $counter = New-Label $d '' 24 338 260 24 9 'Regular' $Thm::Muted
+    $langButtons = @()
+    $show = {
+        $g = $script:Guides[$script:GuideCode]
+        $topics = $g[$script:GuideKind]
+        $last = ($script:HelpIndex -ge ($topics.Count - 1))
+        $d.Text = $g[$script:GuideKind + 'Title']; $title.Text = $d.Text
+        $head.Text = $topics[$script:HelpIndex][0]; $body.Text = $topics[$script:HelpIndex][1]
+        $counter.Text = ([string]($script:HelpIndex + 1)) + ' / ' + $topics.Count
+        $prev.Text = $g.Prev; $pdf.Text = $g.Pdf; $close.Text = $g.Close
+        # on the last page the Next button suggests the other guide
+        $other = $(if ($script:GuideKind -eq 'Setup') { 'User' } else { 'Setup' })
+        $next.Text = $(if ($last) { $g[$other + 'Title'] } else { $g.Next })
+        $next.BaseColor = $(if ($last) { $Thm::Green } else { $Thm::Blue })
+        foreach ($lb in $langButtons) { $lb.Kind = [StageUI.BtnKind]$(if ($lb.Payload -eq $script:GuideCode) { 'Filled' } else { 'Light' }) }
+    }
+    $x = 428
+    foreach ($lang in @(@('EN', 'EN'), @('EL', 'ΕΛ'), @('SQ', 'SQ'), @('RO', 'RO'), @('FR', 'FR'))) {
+        $lb = New-Btn $d $lang[1] 0 'Light' $Thm::Blue $x 16 40 30 {
+            $script:GuideCode = $this.Payload; $script:Cfg.GuideLang = $this.Payload; Save-Settings; & $show
+        }
+        $lb.Payload = $lang[0]; $lb.TextSize = 8.5
+        $langButtons += $lb
+        $x += 44
+    }
+    $pdf = New-Btn $d '' 0x1F4D6 'Light' $Thm::Purple 24 368 380 36 { Open-GuidePdf $script:GuideCode }
+    $prev = New-Btn $d '' 0x25C0 'Light' $Thm::Blue 24 420 140 40 { if ($script:HelpIndex -gt 0) { $script:HelpIndex-- }; & $show }
+    $next = New-Btn $d '' 0x25B6 'Filled' $Thm::Blue 172 420 260 40 {
+        if ($script:HelpIndex -lt ($script:Guides[$script:GuideCode][$script:GuideKind].Count - 1)) { $script:HelpIndex++ }
+        else { $script:GuideKind = $(if ($script:GuideKind -eq 'Setup') { 'User' } else { 'Setup' }); $script:HelpIndex = 0 }
+        & $show
+    }
+    $close = New-Btn $d '' 0x2716 'Light' $Thm::Red 506 420 140 40 { $this.FindForm().Close() }
     & $show; [void]$d.ShowDialog(); $d.Dispose()
 }
 function Show-Help {
     $d = New-Object StageUI.StageForm; $d.Text = 'Meeting Dashboard - Info'; $d.ClientSize = New-Object Drawing.Size((P 520), (P 220)); $d.StartPosition = 'CenterParent'
     if ($script:Form.Icon) { $d.Icon = $script:Form.Icon }
     $null = New-Label $d 'Choose a guide' 24 18 470 34 15 'Bold'
-    $null = New-Btn $d "Setup Guide`nfirst-time configuration" 0x2699 'Tile' $Thm::Purple 24 66 228 90 {
-        Show-Guide 'Setup Guide' @(
-            @('1. Tablet', 'Install MacroDroid with the dashboard macros. HTTP port is usually 8080.'),
-            @('2. Connection', 'Settings > General: enter the tablet IP and port. Press Test Connection.'),
-            @('3. Tablet screen', "Settings > Scrcpy: follow the guide on that page.`r`nPair once, then Connect, Test and Save."),
-            @('4. Zoom', 'Settings > PC Zoom / Tablet Zoom: paste the meeting link and enable the buttons you use.'),
-            @('5. Music', 'Settings > Media: choose the MP3 folder.'),
-            @('6. Backup', 'Settings > Backup & Restore: press Backup Now.'))
-    }
-    $null = New-Btn $d "User Guide`nduring the meeting" 0x25B6 'Tile' $Thm::Blue 268 66 228 90 {
-        Show-Guide 'User Guide' @(
-            @('Before the meeting', 'Check that the top bar shows Connected.'),
-            @('Stopwatch', 'Use Start, Stop and Reset.'),
-            @('Messages', 'Press a quick message, or type one, to show it to the speaker.'),
-            @('Zoom', "Connect Zoom joins the meeting.`r`nZoom to Right / Left moves the Zoom window to the other screen."),
-            @('Music and screen', 'Play All plays the songs non-stop until Stop. Tablet Screen mirrors the tablet on this PC.'),
-            @('Problems', "Not connected: check Wi-Fi and press Test Connection.`r`nNo tablet screen: the Wireless debugging port may have changed."))
-    }
+    $null = New-Btn $d "Setup Guide`nfirst-time configuration" 0x2699 'Tile' $Thm::Purple 24 66 228 90 { Show-Guide 'Setup' }
+    $null = New-Btn $d "User Guide`nduring the meeting" 0x25B6 'Tile' $Thm::Blue 268 66 228 90 { Show-Guide 'User' }
     $null = New-Btn $d 'Close' 0x2716 'Light' $Thm::Red 346 170 150 36 { $this.FindForm().Close() }
+    [void]$d.ShowDialog($script:Form); $d.Dispose()
+}
+function Show-About {
+    $d = New-Object StageUI.StageForm; $d.Text = 'About Meeting Dashboard'; $d.ClientSize = New-Object Drawing.Size((P 460), (P 504)); $d.StartPosition = 'CenterParent'
+    $d.FormBorderStyle = 'FixedDialog'; $d.MaximizeBox = $false; $d.MinimizeBox = $false
+    if ($script:Form.Icon) { $d.Icon = $script:Form.Icon }
+    if ($script:LogoImage) {
+        $pic = New-Object Windows.Forms.PictureBox
+        $pic.SizeMode = 'Zoom'; $pic.BackColor = [Drawing.Color]::Transparent; $pic.Image = $script:LogoImage
+        Place $pic 198 14 64 64; $d.Controls.Add($pic)
+    }
+    $null = New-Label $d 'Meeting Dashboard' 10 84 440 32 16 'Bold' $null 'MiddleCenter'
+    $null = New-Label $d ('Version ' + $script:StageVersion + '  ·  Released ' + $script:ReleaseDate) 10 116 440 22 9.5 'Regular' $Thm::Muted 'MiddleCenter'
+    $checkText = $(if ($script:UpdateText) { $script:UpdateText } else { 'Check for updates' })
+    $checkColor = $(if ($script:UpdateText) { $Thm::Orange } else { $Thm::Blue })
+    $null = New-Btn $d $checkText 0x1F504 'Filled' $checkColor 125 146 210 36 {
+        $win = $this.FindForm()
+        Check-MeetingVersion $this
+        if ($script:Exiting) { $win.Close() }
+    }
+    $null = New-Line $d 30 196 400
+    $null = New-Label $d ('Created by ' + $script:Author) 10 204 440 26 11 'Bold' $null 'MiddleCenter'
+    $null = New-Label $d 'Ideas, problems or votes for the next features?' 10 230 440 22 9.5 'Regular' $null 'MiddleCenter'
+    $null = New-Btn $d 'Send Feedback / Vote' 0x2714 'Filled' $Thm::Green 60 258 340 40 { Open-Link $script:FeedbackUrl }
+    $null = New-Btn $d 'Send email' 0x2709 'Light' $Thm::Blue 60 306 166 36 { Open-Link ('mailto:' + $script:ContactMail + '?subject=' + [uri]::EscapeDataString('Meeting Dashboard ' + $script:StageVersion)) }
+    $null = New-Btn $d 'GitHub page' 0x1F517 'Light' $Thm::Blue 234 306 166 36 { Open-Link $script:RepoUrl }
+    $null = New-Label $d $script:ContactMail 10 348 440 22 9 'Regular' $Thm::Muted 'MiddleCenter'
+    $null = New-Label $d "Uses scrcpy (Genymobile) and MacroDroid for tablet control.`r`nNot affiliated with or endorsed by Zoom.`r`nMusic files are not included." 10 380 440 64 8.5 'Regular' $Thm::Muted 'MiddleCenter'
+    $null = New-Btn $d 'Close' 0x2716 'Light' $Thm::Red 155 454 150 36 { $this.FindForm().Close() }
     [void]$d.ShowDialog($script:Form); $d.Dispose()
 }
 function Show-FirstRun {
@@ -2562,6 +2670,7 @@ function Show-FirstRun {
     $winStart = & $newCheck $p3 'Start Meeting Dashboard when Windows starts' ([bool]$script:Cfg.StartWithWindows) 18 264 560
     $awake = & $newCheck $p3 'Keep the PC awake while the Dashboard is running' ([bool]$script:Cfg.KeepAwake) 18 294 560
     $updates = & $newCheck $p3 'Check for a new version at startup' ([bool]$script:Cfg.CheckUpdates) 18 324 560
+    $usage = & $newCheck $p3 'Send anonymous usage report (a random number and the version only)' ([bool]$script:Cfg.UsageReport) 18 354 600
 
     # ---- navigation
     $script:WizStep = 0
@@ -2599,6 +2708,7 @@ function Show-FirstRun {
         $script:Cfg.AutoStopEnabled = [bool]$autoStop.Checked
         $script:Cfg.AutoStartEnabled = [bool]$autoStart.Checked; $script:Cfg.AutoStartMinutes = $am
         $script:Cfg.StartWithWindows = [bool]$winStart.Checked; $script:Cfg.KeepAwake = [bool]$awake.Checked; $script:Cfg.CheckUpdates = [bool]$updates.Checked
+        $script:Cfg.UsageReport = [bool]$usage.Checked
         Write-Log 'SETTINGS' 'WIZARD' ''
         $this.FindForm().Close()
     }
