@@ -1,4 +1,4 @@
-﻿Meeting Dashboard v1.0
+﻿Meeting Dashboard v1.1.1
 =====================================================================
 
 INSTALL / UPGRADE
@@ -6,6 +6,26 @@ INSTALL / UPGRADE
      You can run it directly from inside the ZIP, or after Extract All.
   Upgrading from Stage Tablet Dashboard keeps your settings, Quick Messages, logs and backups.
   The old "Stage Tablet Dashboard" shortcuts are replaced by "Meeting Dashboard".
+
+NEW IN 1.1.1
+  - "Not read yet" blinks until the speaker taps the message.
+  - Buttons that are not enabled show in grey; clicking one opens its setting.
+  - New installations: PC Zoom shows 2nd Screen Left, Join, 2nd Screen Right; Tablet Zoom shows
+    Connect; Custom Actions is off. Upgrades keep your own settings.
+  - Disconnect uses the same bold text as Connect. App icon outside the About button.
+  - Setup always offers to restore a backup (Browse...) or start with defaults.
+  - Setup wizard: new Remote Tablet (Scrcpy) step. Run it again: Settings > General > Setup wizard.
+  - Greek PDF guides in the docs folder: PC operator, speaker (tablet), detailed setup.
+
+NEW IN 1.1
+  - Tablet Control bar: tablet battery and charging ("PLEASE CHARGE !" below 40%), screen status, refresh.
+  - Messages: "Read" confirmation when the speaker taps the message. Default display time 60 s.
+  - Songs: choose the language and download them from the official website jw.org.
+  - Setup wizard in 4 steps, congregation name in the window title, meeting times from lists.
+  - "Tablet Screen" is now "Remote Tablet". The Stop button shows the automatic stop time.
+  - Automatic connection test 30 s after opening.
+  - The anonymous usage report is on for new installations (can be unticked).
+  - New MacroDroid paths (Settings > Commands): /battery  /charging  /msgstatus  /screenstatus
 
 NEW IN 1.0
   - Initial Configuration Wizard: choose the sections you want, tablet, meeting times, startup.
@@ -17,7 +37,7 @@ NEW IN 1.0
   - About window (logo button): check for updates, feedback and vote, e-mail.
   - Quick guides in EN, EL, SQ, RO, FR, with a link to the full PDF guide.
   - Logs > Send logs: prepares the log files to send by e-mail.
-  - Optional anonymous usage report (off unless you tick it): a random number,
+  - Anonymous usage report: a random number,
     the version and install / update / start, at most once a day.
   - Created by D.A
 
@@ -63,8 +83,8 @@ NEW IN BETA 02
 
 MP3 FILES
   No need to add them before Setup. Any time later:
-  Settings > Media > Open Music Folder  -> copy the MP3 files there.
-  Default folder: <install folder>\Music  (kept on upgrade).
+  Settings > Media > Download songs from jw.org  (saved in C:\Users\Public\Music\sjjm_<language>)
+  or Settings > Media > Open Folder  -> copy your MP3 files there.
 
 Beta 03: Version badge performs online OneDrive JSON check on demand; no local OneDrive folder required. Info icon enlarged.
 

@@ -252,6 +252,19 @@ namespace StageUI
         public int Led { get { return led; } set { led = value; Invalidate(); } }
         /// Round icon-only button that draws a centred power symbol.
         public bool Power = false;
+        private bool muted;
+        /// Looks switched off but can still be clicked (e.g. "not configured yet").
+        public bool Muted { get { return muted; } set { muted = value; Invalidate(); } }
+        private bool off;
+        /// Switched off in Settings: grey, and a click raises OffClick instead of Click.
+        public bool Off { get { return off; } set { off = value; Invalidate(); } }
+        public string OffTab = "";
+        public event EventHandler OffClick;
+        protected override void OnClick(EventArgs e)
+        {
+            if (off) { EventHandler h = OffClick; if (h != null) h(this, e); return; }
+            base.OnClick(e);
+        }
         public bool Selected { get { return selected; } set { selected = value; Invalidate(); } }
         public int Radius { get { return radius; } set { radius = value; Invalidate(); } }
         public float TextSize { get { return textSize; } set { textSize = value; Invalidate(); } }
@@ -320,7 +333,7 @@ namespace StageUI
             Graphics g = e.Graphics;
             Theme.Hq(g);
             float s = Native.Scale;
-            bool en = Enabled;
+            bool en = Enabled && !muted && !off;
             RectangleF r = new RectangleF(1f, 1f, Width - 3f, Height - 4f);
             if (r.Width < 6f || r.Height < 6f) return;
             if (Power)
@@ -525,6 +538,128 @@ namespace StageUI
             else
             {
                 Theme.Text2(g, Text, Theme.F("Segoe UI", 10.5f, FontStyle.Bold), fore, new RectangleF(x, r.Y, r.Right - x - 6f * s, r.Height), StringAlignment.Near, false);
+            }
+        }
+    }
+
+    /// Small white tag for a card header: optional dot + coloured text.
+    public class HeaderTag : StageControl
+    {
+        private Color fore = Theme.Gray;
+        private bool dot = true;
+        public bool ShowDot { get { return dot; } set { dot = value; Invalidate(); } }
+        private string icon = "";
+        /// Symbol drawn before the text (icon font), used instead of the dot.
+        public string Icon { get { return icon; } set { icon = value == null ? "" : value; Invalidate(); } }
+        public Color Fore { get { return fore; } set { fore = value; Invalidate(); } }
+        public void SetState(Color color, string text) { fore = color; Text = text; Invalidate(); }
+        private Timer blinkTimer;
+        private bool blink, phase;
+        /// Alternates between coloured text on white and white text on the colour.
+        public bool Blink
+        {
+            get { return blink; }
+            set
+            {
+                if (blink == value) return;
+                blink = value; phase = false;
+                if (blink)
+                {
+                    if (blinkTimer == null)
+                    {
+                        blinkTimer = new Timer(); blinkTimer.Interval = 600;
+                        blinkTimer.Tick += delegate(object sender, EventArgs e) { phase = !phase; Invalidate(); };
+                    }
+                    blinkTimer.Start();
+                }
+                else if (blinkTimer != null) blinkTimer.Stop();
+                Invalidate();
+            }
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Theme.Hq(g);
+            float s = Native.Scale;
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            if (r.Width < 6f || r.Height < 6f) return;
+            using (GraphicsPath p = Theme.Round(r, r.Height / 2f))
+            using (SolidBrush b = new SolidBrush(blink && phase ? fore : Color.White)) { g.FillPath(b, p); }
+            Color ink = blink && phase ? Color.White : fore;
+            Font f = Theme.F("Segoe UI", 8.5f, FontStyle.Bold);
+            bool sym = icon.Length > 0;
+            float d = sym ? 16f * s : (dot ? 8f * s : 0f);
+            float gap = sym ? 2f * s : (dot ? 5f * s : 0f);
+            float tw = Math.Min(g.MeasureString(Text, f).Width + 2f * s, r.Width - d - gap - 4f * s);
+            float x = r.X + Math.Max(2f * s, (r.Width - d - gap - tw) / 2f);
+            if (sym) Theme.Text2(g, icon, Theme.IconFont(8.5f), ink, new RectangleF(x - 2f * s, r.Y, d + 4f * s, r.Height), StringAlignment.Center, false);
+            else if (dot) { using (SolidBrush db = new SolidBrush(ink)) { g.FillEllipse(db, x, r.Y + (r.Height - d) / 2f, d, d); } }
+            Theme.Text2(g, Text, f, ink, new RectangleF(x + d + gap, r.Y, tw, r.Height), StringAlignment.Near, false);
+        }
+    }
+
+    /// Tablet battery tag: upright battery, percentage and charging bolt.
+    /// Below 40% and not charging, the percentage alternates with "PLEASE CHARGE !".
+    public class BatteryTag : StageControl
+    {
+        private int level = -1;
+        private int charging = -1;
+        private bool phase;
+        private Timer t;
+        public BatteryTag()
+        {
+            t = new Timer(); t.Interval = 1000;
+            t.Tick += delegate(object sender, EventArgs e) { phase = !phase; Invalidate(); };
+        }
+        /// -1 = unknown
+        public int Level { get { return level; } }
+        public bool Warning { get { return level >= 0 && level < 40 && charging == 0; } }
+        /// charge: -1 unknown, 0 not charging, 1 charging
+        public void SetState(int percent, int charge)
+        {
+            level = percent; charging = charge;
+            if (Warning) t.Start(); else { t.Stop(); phase = false; }
+            Invalidate();
+        }
+        protected override void Dispose(bool disposing) { if (disposing && t != null) { t.Stop(); t.Dispose(); t = null; } base.Dispose(disposing); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            Theme.Hq(g);
+            float s = Native.Scale;
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            if (r.Width < 20f || r.Height < 10f) return;
+            using (GraphicsPath p = Theme.Round(r, r.Height / 2f))
+            using (SolidBrush b = new SolidBrush(Color.White)) { g.FillPath(b, p); }
+            if (Warning && phase)
+            {
+                Theme.Text2(g, "PLEASE CHARGE !", Theme.F("Segoe UI", 8f, FontStyle.Bold), Theme.Red, r, StringAlignment.Center, false);
+                return;
+            }
+            Color c = level < 0 ? Theme.Gray : (level > 40 ? Theme.Green : (level >= 20 ? Theme.Orange : Theme.Red));
+            Color shell = Color.FromArgb(90, 104, 128);
+            float bw = 9f * s, bh = 13f * s;
+            float bx = r.X + 9f * s, by = r.Y + (r.Height - bh) / 2f + 1f * s;
+            using (SolidBrush cap = new SolidBrush(shell)) { g.FillRectangle(cap, bx + bw * 0.28f, by - 2f * s, bw * 0.44f, 2f * s); }
+            using (Pen pen = new Pen(shell, 1.4f * s)) { g.DrawRectangle(pen, bx, by, bw, bh); }
+            if (level > 0)
+            {
+                float fh = Math.Max(2f * s, (bh - 3f * s) * Math.Min(level, 100) / 100f);
+                using (SolidBrush fb = new SolidBrush(c)) { g.FillRectangle(fb, bx + 1.5f * s, by + bh - 1.5f * s - fh, bw - 3f * s, fh); }
+            }
+            Theme.Text2(g, level < 0 ? "--%" : level.ToString() + "%", Theme.F("Segoe UI", 8.5f, FontStyle.Bold), c,
+                        new RectangleF(bx + bw + 3f * s, r.Y, r.Width - bw - 36f * s, r.Height), StringAlignment.Near, false);
+            // charging bolt: orange = charging, grey and struck through = not charging
+            float x = r.Right - 20f * s, y = r.Y + (r.Height - 14f * s) / 2f;
+            PointF[] bolt = new PointF[] {
+                new PointF(x + 6f * s, y), new PointF(x + 1f * s, y + 8f * s), new PointF(x + 4.5f * s, y + 8f * s),
+                new PointF(x + 3f * s, y + 14f * s), new PointF(x + 10f * s, y + 5.5f * s), new PointF(x + 6f * s, y + 5.5f * s), new PointF(x + 8f * s, y) };
+            Color bc = charging == 1 ? Theme.Orange : Color.FromArgb(170, 178, 192);
+            using (SolidBrush bb = new SolidBrush(bc)) { g.FillPolygon(bb, bolt); }
+            if (charging == 0)
+            {
+                using (Pen w = new Pen(Color.White, 3f * s)) { g.DrawLine(w, x, y + 1f * s, x + 11f * s, y + 13f * s); }
+                using (Pen sl = new Pen(shell, 1.5f * s)) { g.DrawLine(sl, x, y + 1f * s, x + 11f * s, y + 13f * s); }
             }
         }
     }

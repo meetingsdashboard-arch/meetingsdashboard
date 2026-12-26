@@ -161,7 +161,7 @@ $IconPath = Join-Path $PkgApp 'StageTablet.ico'
 function Show-Success([string]$Scope, [string]$Extra) {
     $d = New-Object StageUI.StageForm
     $d.Text = 'Installation complete'
-    $d.ClientSize = New-Object Drawing.Size((P 520), (P 310))
+    $d.ClientSize = New-Object Drawing.Size((P 520), (P 338))
     $d.FormBorderStyle = 'FixedDialog'; $d.MaximizeBox = $false; $d.MinimizeBox = $false; $d.StartPosition = 'CenterScreen'
     if (Test-Path $IconPath) { $d.Icon = New-Object Drawing.Icon($IconPath) }
     $card = New-Card $d '' 0 $Thm::Green $Thm::Green 12 12 496 222
@@ -180,9 +180,10 @@ function Show-Success([string]$Scope, [string]$Extra) {
     $null = New-Label $card $Extra 14 156 466 26 9 'Regular' $Thm::Muted
     $null = New-Label $card 'Would you like to start the application now?' 14 184 466 28 10.5 'Bold'
     $script:StartNow = $false; $script:ConfigureNow = $false
-    $null = New-Btn $d 'Start Now' 0x25B6 'Filled' $Thm::Blue 16 244 148 44 { $script:StartNow = $true; $this.FindForm().Close() }
-    $null = New-Btn $d 'Configure Now' 0x2699 'Filled' $Thm::Green 172 244 174 44 { $script:ConfigureNow = $true; $script:StartNow = $true; $this.FindForm().Close() }
-    $null = New-Btn $d 'Close' 0x2716 'Light' $Thm::Red 354 244 150 44 { $this.FindForm().Close() }
+    $null = New-Label $d 'Setup wizard later: Settings > General > Setup wizard' 26 238 470 24 9 'Regular' $Thm::Muted
+    $null = New-Btn $d 'Start Now' 0x25B6 'Filled' $Thm::Blue 16 272 148 44 { $script:StartNow = $true; $this.FindForm().Close() }
+    $null = New-Btn $d 'Configure Now' 0x2699 'Filled' $Thm::Green 172 272 174 44 { $script:ConfigureNow = $true; $script:StartNow = $true; $this.FindForm().Close() }
+    $null = New-Btn $d 'Close' 0x2716 'Light' $Thm::Red 354 272 150 44 { $this.FindForm().Close() }
     [void]$d.ShowDialog()
     $d.Dispose()
     return $script:StartNow
@@ -222,8 +223,7 @@ function Invoke-SetupBackup([string]$Scope, [string]$Reason) {
 function Show-RestorePrompt([string]$Scope) {
     $tg = (Get-StageTargets)[$Scope]
     $list = @(Get-StageSettingsBackups)
-    if ($list.Count -eq 0) { return '' }
-    $latest = $list[0]
+    $latest = $(if ($list.Count) { $list[0] } else { $null })
     $script:RestoreResult = ''
     $d = New-Object StageUI.StageForm
     $d.Text = 'Restore settings? - Meeting Dashboard Setup'
@@ -233,11 +233,17 @@ function Show-RestorePrompt([string]$Scope) {
     $card = New-Card $d '' 0 $Thm::Blue $Thm::Blue 12 12 536 196
     $card.HeaderHeight = 0
     $null = New-IconLabel $card 0x1F4BE 14 14 50 50 24 $Thm::Blue
-    $null = New-Label $card 'Settings backups were found' 70 14 450 32 15 'Bold'
-    $null = New-Label $card 'This is a new installation. Do you want to restore your previous settings?' 70 46 450 40 9.5 'Regular' $Thm::Muted
-    $null = New-Label $card 'Latest backup:' 70 92 120 24 9.5 'Bold'
-    $null = New-Label $card ($latest.Name) 70 116 450 24 10 'Bold' $Thm::Blue
-    $null = New-Label $card ($latest.LastWriteTime.ToString('dd/MM/yyyy HH:mm') + '     ' + $list.Count + ' backup(s) in ' + (Get-StageBackupDir)) 70 140 456 40 8.5 'Regular' $Thm::Muted
+    if ($latest) {
+        $null = New-Label $card 'Settings backups were found' 70 14 450 32 15 'Bold'
+        $null = New-Label $card 'This is a new installation. Do you want to restore your previous settings?' 70 46 450 40 9.5 'Regular' $Thm::Muted
+        $null = New-Label $card 'Latest backup:' 70 92 120 24 9.5 'Bold'
+        $null = New-Label $card ($latest.Name) 70 116 450 24 10 'Bold' $Thm::Blue
+        $null = New-Label $card ($latest.LastWriteTime.ToString('dd/MM/yyyy HH:mm') + '     ' + $list.Count + ' backup(s) in ' + (Get-StageBackupDir)) 70 140 456 40 8.5 'Regular' $Thm::Muted
+    } else {
+        $null = New-Label $card 'Restore your settings?' 70 14 450 32 15 'Bold'
+        $null = New-Label $card 'This is a new installation. If you have a settings backup (for example on a USB stick), choose it now.' 70 50 450 48 9.5 'Regular' $Thm::Muted
+        $null = New-Label $card 'No backup? Press "Start with Defaults".' 70 112 450 24 9.5 'Bold'
+    }
     $doRestore = {
         param([string]$file)
         try {
@@ -248,7 +254,7 @@ function Show-RestorePrompt([string]$Scope) {
             [Windows.Forms.MessageBox]::Show(('Restore failed:' + "`r`n" + $_.Exception.Message), 'Setup', 0, 16) | Out-Null
         }
     }
-    $null = New-Btn $d 'Restore Latest' 0x21BA 'Filled' $Thm::Green 12 222 176 44 { & $doRestore $latest.FullName }
+    if ($latest) { $null = New-Btn $d 'Restore Latest' 0x21BA 'Filled' $Thm::Green 12 222 176 44 { & $doRestore $latest.FullName } }
     $null = New-Btn $d 'Browse...' 0x1F4C2 'Light' $Thm::Blue 196 222 140 44 {
         $of = New-Object Windows.Forms.OpenFileDialog
         $of.Filter = 'Settings backups (*.zip)|*.zip'; $of.InitialDirectory = (Get-StageBackupDir)
@@ -307,7 +313,7 @@ foreach ($r in $visibleRows) {
 }
 
 $optY = 96 + $cardH + 10
-$opt = New-Card $form 'Scrcpy + ADB (Show Tablet Screen)' 0x1F5A5 $Thm::Teal ([Drawing.Color]::FromArgb(12, 112, 92)) 16 $optY 628 152
+$opt = New-Card $form 'Scrcpy + ADB (Remote Tablet)' 0x1F5A5 $Thm::Teal ([Drawing.Color]::FromArgb(12, 112, 92)) 16 $optY 628 152
 $script:ScrSource = ''
 $payload = Join-Path $PkgApp 'payload\scrcpy'
 $payloadItem = Get-ChildItem -LiteralPath $payload -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'scrcpy.exe' -or $_.Name -like 'scrcpy-win*.zip' } | Select-Object -First 1

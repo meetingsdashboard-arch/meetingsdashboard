@@ -1,7 +1,7 @@
 ﻿# Meeting Dashboard - shared helpers (dot-sourced by the app, setup and tools)
 # Windows PowerShell 5.1
 
-$script:StageVersion = '1.0'
+$script:StageVersion = '1.1.1'
 
 function Initialize-StageUI {
     param([string]$SourcePath, [string]$AppId)
