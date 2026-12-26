@@ -1,4 +1,4 @@
-﻿Meeting Dashboard v1.0 Beta 13  (BETA - test before using in a meeting)
+﻿Meeting Dashboard v1.0
 =====================================================================
 
 INSTALL / UPGRADE
@@ -6,6 +6,14 @@ INSTALL / UPGRADE
      You can run it directly from inside the ZIP, or after Extract All.
   Upgrading from Stage Tablet Dashboard keeps your settings, Quick Messages, logs and backups.
   The old "Stage Tablet Dashboard" shortcuts are replaced by "Meeting Dashboard".
+
+NEW IN 1.0
+  - Initial Configuration Wizard: choose the sections you want, tablet, meeting times, startup.
+  - Stop button with auto stop: the clock part shows the meeting time and opens its settings.
+  - 30 s countdown with progress bar and "+1 min". Play All starts at full player volume.
+  - Optional: start the music automatically before the meeting (off by default).
+  - Start with Windows (on by default), keep the PC awake, notice when a new version exists.
+  - Pause/Resume is hidden by default (Settings > Media). Each section can be hidden.
 
 NEW IN BETA 13
   - Fixed: upgrade failed with "file is being used by another process".

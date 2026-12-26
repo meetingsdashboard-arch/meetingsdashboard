@@ -1,5 +1,5 @@
 ﻿#define MyAppName "Meeting Dashboard"
-#define MyAppVersion "1.0 Beta 13"
+#define MyAppVersion "1.0"
 [Setup]
 AppId={{B5A9DF31-25AD-4A8C-B16E-54CE2A7421D1}
 AppName={#MyAppName}
@@ -10,7 +10,7 @@ DisableProgramGroupPage=yes
 Uninstallable=no
 PrivilegesRequired=lowest
 OutputDir=.
-OutputBaseFilename=Meeting_Dashboard_v1.0_Beta_13_Setup
+OutputBaseFilename=Meeting_Dashboard_v1.0_Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
